@@ -946,6 +946,16 @@ async function initDatabase(initialBytes?: Uint8Array): Promise<Database> {
     database.run(`DELETE FROM exam_sessions WHERE submitted_at IS NULL AND ${missing}`);
   } catch {}
 
+  // Eskiden atama anında "şimdi + süre" bitişi yazılıyordu; öğrenci açmadan süresi dolmuş görünüyordu.
+  // Başlanmamış oturumlarda bitiş yalnızca öğretmenin son tarihi (yoksa "bitiş yok") olur.
+  try {
+    const target = `COALESCE(
+        (SELECT ea.due_at FROM exam_assignments ea WHERE ea.exam_id = exam_sessions.exam_id AND ea.student_id = exam_sessions.student_id AND ea.due_at IS NOT NULL AND ea.due_at <> ''),
+        '9999-12-31T23:59:59.000Z')`;
+    database.run(`UPDATE exam_sessions SET deadline = ${target}
+      WHERE started_at IS NULL AND submitted_at IS NULL AND deadline IS NOT ${target}`);
+  } catch {}
+
   // Safe migrations for file_data storage
   try {
     database.run('ALTER TABLE pdf_documents ADD COLUMN file_data TEXT;');

@@ -138,16 +138,31 @@ export function getPdfExamSessionState(db: Database, examId: string, studentId: 
   return state;
 }
 
+// exam_sessions.deadline boş olamaz; "bitiş yok" bu değerle yazılır.
+export const NO_DEADLINE = '9999-12-31T23:59:59.000Z';
+
+// Öğrenci denemeyi açtığı andan itibaren bitiş: süre (+ ek süre) ile öğretmenin son tarihinden erken olanı.
+function deadlineFromNow(db: Database, examId: string, studentId: string): string {
+  const a = one<{ duration_min: number | null; extra_time_min: number | null; due_at: string | null }>(
+    db, 'SELECT duration_min, extra_time_min, due_at FROM exam_assignments WHERE exam_id = ? AND student_id = ?', [examId, studentId]);
+  const duration = assignmentDurationMin(db, examId, studentId);
+  const limits: number[] = [];
+  if (duration > 0) limits.push(Date.now() + (duration + (Number(a?.extra_time_min) || 0)) * 60000);
+  const due = a?.due_at ? Date.parse(a.due_at) : NaN;
+  if (!Number.isNaN(due)) limits.push(due);
+  return limits.length ? new Date(Math.min(...limits)).toISOString() : NO_DEADLINE;
+}
+
 // İlk açılışta başlangıç anını sunucuda kaydeder; sayfa yenilense de süre sıfırlanmaz.
 export function startPdfExamSession(db: Database, examId: string, studentId: string): void {
   const sess = one<{ id: string; started_at: string | null }>(db, 'SELECT id, started_at FROM exam_sessions WHERE exam_id = ? AND student_id = ?', [examId, studentId]);
   if (!sess) {
     db.run(
-      "INSERT INTO exam_sessions (id, exam_id, student_id, started_at, current_q) VALUES (?, ?, ?, datetime('now'), 1)",
-      [`sess_${examId}_${studentId}`, examId, studentId]
+      "INSERT INTO exam_sessions (id, exam_id, student_id, started_at, deadline, current_q) VALUES (?, ?, ?, datetime('now'), ?, 1)",
+      [`sess_${examId}_${studentId}`, examId, studentId, deadlineFromNow(db, examId, studentId)]
     );
   } else if (!sess.started_at) {
-    db.run("UPDATE exam_sessions SET started_at = datetime('now') WHERE id = ?", [sess.id]);
+    db.run("UPDATE exam_sessions SET started_at = datetime('now'), deadline = ? WHERE id = ?", [deadlineFromNow(db, examId, studentId), sess.id]);
   }
   try {
     db.run("UPDATE exam_assignments SET status = 'in_progress' WHERE exam_id = ? AND student_id = ? AND status = 'assigned'", [examId, studentId]);

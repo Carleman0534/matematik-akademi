@@ -1,5 +1,6 @@
 import { getDb, commitDb } from '@/lib/db/database';
 import { v4 as uuidv4 } from 'uuid';
+import { NO_DEADLINE } from '@/lib/pdfExamSession';
 import path from 'path';
 import fs from 'fs';
 import os from 'os';
@@ -239,8 +240,9 @@ export async function batchAssignExamToStudents(params: {
 
     // Oturum (exam_sessions) kaydını da hazırla. started_at boş kalır: öğrenci denemeyi
     // ilk açtığında doldurulur (süre o andan sayılır; sütunun varsayılanı atama anını yazardı).
+    // Bitiş de o an hesaplanır (startPdfExamSession); şimdilik yalnızca son tarih ya da "yok".
     const sessionId = uuidv4();
-    const deadline = params.dueAt || new Date(Date.now() + duration * 60000).toISOString();
+    const deadline = params.dueAt || NO_DEADLINE;
     db.run(
       `INSERT OR IGNORE INTO exam_sessions (id, exam_id, student_id, started_at, deadline, current_q)
        VALUES (?, ?, ?, NULL, ?, 1)`,
@@ -300,7 +302,12 @@ export async function getStudentExamList(studentId: string) {
       ea.duration_min as default_duration,
       es.id as session_id,
       es.started_at,
-      es.deadline,
+      -- Başlanmamış denemede süre işlemez: yalnızca öğretmenin verdiği son tarih geçerlidir.
+      CASE
+        WHEN es.started_at IS NULL THEN ea.due_at
+        WHEN es.deadline >= '9999' THEN NULL
+        ELSE es.deadline
+      END as deadline,
       es.submitted_at,
       p.file_path as pdf_url,
       p.page_count,
