@@ -1,0 +1,24 @@
+# Render'ın ücretsiz sunucusu 15 dakika ziyaret almazsa uyur; ilk açılış ~1 dakika sürer.
+# Bu iş siteyi 10 dakikada bir ziyaret ederek uyumasını önler.
+# Not: GitHub, depoda 60 gün hiç değişiklik olmazsa zamanlanmış işleri durdurur;
+# Actions sekmesinden "Enable workflow" ile yeniden açılır.
+name: Siteyi uyanık tut
+
+on:
+  schedule:
+    - cron: '*/10 * * * *'
+  workflow_dispatch:
+
+permissions: {}
+
+jobs:
+  ping:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Siteyi ziyaret et
+        run: |
+          curl --silent --show-error --fail --max-time 120 \
+            --retry 3 --retry-delay 10 --retry-all-errors \
+            -o /dev/null -w 'HTTP %{http_code} in %{time_total}s\n' \
+            https://matematik-akademi.onrender.com/giris
