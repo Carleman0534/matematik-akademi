@@ -160,6 +160,8 @@ export async function deletePdfDocument(id: string): Promise<boolean> {
   const bp = db.exec('SELECT blob_path FROM pdf_documents WHERE id = ?', [id]);
   const blobPath = bp.length && bp[0].values.length ? (bp[0].values[0][0] as string | null) : null;
   db.run('DELETE FROM pdf_documents WHERE id = ?', [id]);
+  // Öğretmenin bu PDF için yazdığı çözümler de silinir (tablo henüz yoksa sessizce geç)
+  try { db.run('DELETE FROM pdf_question_solutions WHERE pdf_id = ?', [id]); } catch {}
   await commitDb();
   if (blobPath) {
     try {

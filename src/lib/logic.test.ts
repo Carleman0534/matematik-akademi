@@ -766,3 +766,59 @@ test('oturum çerezi: başka anahtarla imzalanan çerez geçersizdir', async () 
   process.env.SESSION_SECRET = 'test-anahtari-1';
   assert.equal(await verifySession(foreign), null);
 });
+
+// ============ Yapay zekâ çözüm taslağı yanıtı ============
+import { parseSolutionDrafts } from './ai/solutionDraftParse.ts';
+
+test('çözüm taslağı: JSON ayrıştırılır, anahtarla uyuşmayan şık işaretlenir, eksik "Cevap" satırı eklenir', () => {
+  const text = '```json\n{"questions":[{"no":2,"topic":"Üslü İfadeler","question_text":"Özet","solution":"1) …\\nCevap: B","answer":"B"},{"no":1,"topic":"Olasılık","solution":"adım","answer":"A"},{"no":"x","solution":"yok"},{"no":3,"solution":""}]}\n```';
+  const out = parseSolutionDrafts(text, { 1: 'D', 2: 'B' });
+  assert.deepEqual(out.map(d => d.no), [1, 2]);
+  assert.ok(out[0].solution.includes('uyuşmuyor') && out[0].solution.includes('(A)') && out[0].solution.includes('(D)'));
+  assert.equal(out[1].solution, '1) …\nCevap: B');
+  const noKey = parseSolutionDrafts('[{"no":5,"solution":"çöz"}]', { 5: 'C' });
+  assert.equal(noKey[0].solution, 'çöz\n\nCevap: C');
+  assert.deepEqual(parseSolutionDrafts('bozuk'), []);
+});
+
+// ============ Cevap anahtarı sayfası ============
+import { extractAnswerKeyBlocks, pickAnswerKeyBlock, formatAnswerKey, looksLikeAnswerKeyPage } from './pdfExtraction/answerKeyPage.ts';
+
+// MEB fasikülü gibi: iki ders yan yana sütunlarda, her sütunun üstünde başlık
+const mebKeyPage = () => {
+  const items = [{ str: 'CEVAP ANAHTARI', x: 250, y: 60 }, { str: 'MATEMATİK', x: 180, y: 120 }, { str: 'FEN BİLİMLERİ', x: 400, y: 120 }];
+  const mat = 'CBDCBBBDBB', fen = 'ABBDCBCDCA';
+  for (let i = 0; i < 10; i++) {
+    items.push({ str: `${i + 1}.`, x: 200, y: 150 + i * 20 }, { str: mat[i], x: 222, y: 150 + i * 20 });
+    items.push({ str: `${i + 1}.`, x: 420, y: 150 + i * 20 }, { str: fen[i], x: 442, y: 150 + i * 20 });
+  }
+  return items;
+};
+test('cevap anahtarı sayfası: yan yana iki ders ayrı bloklara ayrılır, ders adına göre seçilir', () => {
+  const blocks = extractAnswerKeyBlocks(mebKeyPage());
+  assert.equal(blocks.length, 2);
+  assert.equal(blocks[0].heading, 'MATEMATİK'); assert.equal(blocks[0].count, 10);
+  assert.equal(blocks[1].heading, 'FEN BİLİMLERİ');
+  assert.equal(formatAnswerKey(blocks[0].key), '1.C 2.B 3.D 4.C 5.B 6.B 7.B 8.D 9.B 10.B');
+  assert.equal(formatAnswerKey(blocks[1].key).slice(0, 7), '1.A 2.B');
+  assert.equal(pickAnswerKeyBlock(blocks, 'Matematik'), 0);
+  assert.equal(pickAnswerKeyBlock(blocks, 'Fen Bilimleri'), 1);
+  assert.equal(pickAnswerKeyBlock(blocks, 'Türkçe'), null); // ders eşleşmedi, öğretmen seçer
+});
+test('cevap anahtarı sayfası: alt alta bloklar numaranın başa dönmesiyle ayrılır; tek satırda "1-A 2-C" de okunur', () => {
+  const items = [{ str: 'Matematik', x: 50, y: 10 }];
+  for (let i = 0; i < 5; i++) items.push({ str: `${i + 1}) ${'ABCDE'[i]}`, x: 50, y: 30 + i * 15 });
+  items.push({ str: 'Fen', x: 50, y: 120 });
+  for (let i = 0; i < 4; i++) items.push({ str: `${i + 1}) D`, x: 50, y: 140 + i * 15 });
+  const blocks = extractAnswerKeyBlocks(items);
+  assert.deepEqual(blocks.map(b => [b.heading, b.count]), [['Matematik', 5], ['Fen', 4]]);
+  const oneLine = extractAnswerKeyBlocks([{ str: '1-A 2-C 3-B 4-D', x: 10, y: 10 }]);
+  assert.equal(oneLine.length, 1); assert.equal(formatAnswerKey(oneLine[0].key), '1.A 2.C 3.B 4.D');
+  assert.equal(pickAnswerKeyBlock(oneLine, null), 0);
+});
+test('cevap anahtarı sayfası: soru sayfası (sayı ve harf içerse de) anahtar sanılmaz', () => {
+  const q = [{ str: 'Bir kutuda 20 tane sarı, 2 tane mavi top vardır.', x: 50, y: 10 }, { str: 'A) 3', x: 50, y: 40 }, { str: 'B) 9', x: 150, y: 40 }];
+  assert.deepEqual(extractAnswerKeyBlocks(q), []);
+  assert.equal(looksLikeAnswerKeyPage('Matematik Örnek Soruları 1. Bir dönem'), false);
+  assert.equal(looksLikeAnswerKeyPage('CEVAP ANAHTARI MATEMATİK 1. C'), true);
+});

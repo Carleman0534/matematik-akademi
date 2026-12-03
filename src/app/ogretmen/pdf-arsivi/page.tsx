@@ -24,6 +24,8 @@ import {
 } from 'lucide-react';
 import type { PdfDocument } from '@/lib/pdfDocs';
 import { parseAnswerKey } from '@/lib/pdfExtraction/answerKey';
+import { formatAnswerKey, pickAnswerKeyBlock, type AnswerKeyBlock } from '@/lib/pdfExtraction/answerKeyPage';
+import { inspectPdf, readAnswerKeyPage, trimPdfPages } from '@/lib/pdfTools';
 import { SubTabBar } from '@/components/SubTabBar';
 import {
   saveClientPdfDoc,
@@ -33,26 +35,30 @@ import {
   mergeClientAndServerDocs,
 } from '@/lib/clientPdfStorage';
 
-// PDF'in gerçek sayfa sayısı (okunamazsa null)
-async function countPdfPages(file: File): Promise<number | null> {
-  try {
-    const pdfjs = await import('pdfjs-dist');
-    pdfjs.GlobalWorkerOptions.workerSrc = new URL('pdfjs-dist/build/pdf.worker.min.mjs', import.meta.url).toString();
-    const doc = await pdfjs.getDocument({ data: new Uint8Array(await file.arrayBuffer()) }).promise;
-    const n = doc.numPages;
-    await doc.loadingTask.destroy();
-    return n;
-  } catch {
-    return null;
-  }
-}
-
 interface FileQueueItem {
+  uid: string;
   file: File;
   title: string;
   fileType: string;
   gradeLevel: string;
   sizeMb: number;
+  // Sayfa seçimi: dosya açılınca doldurulur (pageCount null = henüz okunmadı / okunamadı)
+  pageCount: number | null;
+  pageFrom: number;
+  pageTo: number;
+  // Cevap anahtarı sayfası: '' = yok. Seçilince sayfa metninden anahtar blokları çıkarılır.
+  keyPage: number | '';
+  keyBlocks: AnswerKeyBlock[];
+  keyBlockIdx: number | null;
+  keyStatus: 'idle' | 'reading' | 'found' | 'none';
+}
+
+const clampPage = (v: number, max: number) => Math.min(Math.max(1, Math.trunc(v) || 1), Math.max(1, max));
+
+// Dosya için kullanılacak cevap anahtarı metni: sayfadan okunan blok varsa o, yoksa elle girilen ortak anahtar
+function itemAnswerKey(item: FileQueueItem, fallback: string): string {
+  if (item.keyBlockIdx !== null && item.keyBlocks[item.keyBlockIdx]) return formatAnswerKey(item.keyBlocks[item.keyBlockIdx].key);
+  return fallback;
 }
 
 export default function PdfArsiviPage() {
@@ -171,6 +177,48 @@ export default function PdfArsiviPage() {
     fetchDocs();
   }, [fetchDocs]);
 
+  const updateItem = (uid: string, patch: Partial<FileQueueItem> | ((it: FileQueueItem) => Partial<FileQueueItem>)) => {
+    setFileQueue(prev => prev.map(it => {
+      if (it.uid !== uid) return it;
+      const p = typeof patch === 'function' ? patch(it) : patch;
+      return { ...it, ...p };
+    }));
+  };
+
+  // Dosya açılır açılmaz: sayfa sayısı ve (varsa) "Cevap Anahtarı" sayfası otomatik bulunur
+  const inspectItem = async (item: FileQueueItem) => {
+    try {
+      const info = await inspectPdf(item.file);
+      const idx = pickAnswerKeyBlock(info.blocks, subject);
+      updateItem(item.uid, {
+        pageCount: info.pageCount,
+        pageFrom: 1,
+        pageTo: info.pageCount,
+        keyPage: info.answerKeyPage ?? '',
+        keyBlocks: info.blocks,
+        keyBlockIdx: idx,
+        keyStatus: info.answerKeyPage ? 'found' : 'idle',
+      });
+    } catch {
+      updateItem(item.uid, { pageCount: null, keyStatus: 'idle' });
+    }
+  };
+
+  // Öğretmen anahtar sayfasını elle seçince o sayfa okunur
+  const chooseKeyPage = async (item: FileQueueItem, page: number | '') => {
+    if (page === '') {
+      updateItem(item.uid, { keyPage: '', keyBlocks: [], keyBlockIdx: null, keyStatus: 'idle' });
+      return;
+    }
+    updateItem(item.uid, { keyPage: page, keyStatus: 'reading', keyBlocks: [], keyBlockIdx: null });
+    try {
+      const blocks = await readAnswerKeyPage(item.file, page);
+      updateItem(item.uid, { keyBlocks: blocks, keyBlockIdx: pickAnswerKeyBlock(blocks, subject), keyStatus: blocks.length ? 'found' : 'none' });
+    } catch {
+      updateItem(item.uid, { keyBlocks: [], keyBlockIdx: null, keyStatus: 'none' });
+    }
+  };
+
   // Dosya Ekleme ve Doğrulama
   const handleFilesSelected = (files: FileList | null) => {
     if (!files) return;
@@ -190,15 +238,24 @@ export default function PdfArsiviPage() {
       }
 
       newItems.push({
+        uid: `f_${Date.now()}_${i}_${Math.random().toString(36).slice(2, 7)}`,
         file: f,
         title: f.name.replace(/\.[^/.]+$/, '').replace(/[-_]/g, ' '),
         fileType: 'deneme',
         gradeLevel: 'TYT',
         sizeMb,
+        pageCount: null,
+        pageFrom: 1,
+        pageTo: 1,
+        keyPage: '',
+        keyBlocks: [],
+        keyBlockIdx: null,
+        keyStatus: 'idle',
       });
     }
 
     setFileQueue((prev) => [...prev, ...newItems]);
+    for (const it of newItems) void inspectItem(it);
   };
 
   const handleUploadAll = async (e: React.FormEvent) => {
@@ -218,11 +275,24 @@ export default function PdfArsiviPage() {
 
       for (let i = 0; i < total; i++) {
         const item = fileQueue[i];
-        const file = item.file;
         const filePrefix = total > 1 ? `[${i + 1}/${total}] ` : '';
 
         let savedDoc: PdfDocument | null = null;
-        const realPageCount = await countPdfPages(file);
+
+        // Sayfa aralığı seçildiyse yalnızca o sayfalar yüklenir (cevap anahtarı sayfası öğrenciye gitmez)
+        let file = item.file;
+        let realPageCount: number | null = item.pageCount;
+        let itemDescription = description;
+        if (item.pageCount && (item.pageFrom !== 1 || item.pageTo !== item.pageCount)) {
+          setUploadStatusText(`${filePrefix}Sayfalar ${item.pageFrom}–${item.pageTo} ayrılıyor...`);
+          file = await trimPdfPages(item.file, item.pageFrom, item.pageTo, item.pageCount);
+          realPageCount = item.pageTo - item.pageFrom + 1;
+          itemDescription = `${description}${description ? ' ' : ''}(Kaynak PDF ${item.pageFrom}–${item.pageTo}. sayfalar)`;
+        }
+        const itemSizeMb = parseFloat((file.size / (1024 * 1024)).toFixed(2));
+        const itemKey = itemAnswerKey(item, answerKey);
+        const keyCount = Object.keys(parseAnswerKey(itemKey)).length;
+        const itemQuestionCount = keyCount > 0 ? String(keyCount) : questionCount;
 
         // 2 MB'den büyük dosyalar için otomatik Parçalı Yükleme (Chunked Upload)
         if (file.size > 2 * 1024 * 1024) {
@@ -246,9 +316,9 @@ export default function PdfArsiviPage() {
             chunkForm.append('subject', subject);
             chunkForm.append('topic', topic);
             chunkForm.append('publisher', publisher);
-            chunkForm.append('description', description);
-            chunkForm.append('answerKey', answerKey);
-            chunkForm.append('questionCount', questionCount);
+            chunkForm.append('description', itemDescription);
+            chunkForm.append('answerKey', itemKey);
+            chunkForm.append('questionCount', itemQuestionCount);
             if (realPageCount) chunkForm.append('pageCount', String(realPageCount));
 
             const chunkPercent = Math.round(((c + 0.5) / totalChunks) * 100);
@@ -285,9 +355,9 @@ export default function PdfArsiviPage() {
           formData.append('subject', subject);
           formData.append('topic', topic);
           formData.append('publisher', publisher);
-          formData.append('description', description);
-          formData.append('answerKey', answerKey);
-          formData.append('questionCount', questionCount);
+          formData.append('description', itemDescription);
+          formData.append('answerKey', itemKey);
+          formData.append('questionCount', itemQuestionCount);
           if (realPageCount) formData.append('pageCount', String(realPageCount));
 
           const res = await fetch('/api/pdf-documents', {
@@ -327,11 +397,11 @@ export default function PdfArsiviPage() {
           subject: subject || 'Matematik',
           topic: topic || '',
           publisher: publisher || '',
-          file_size_mb: item.sizeMb,
-          page_count: realPageCount || Math.max(1, Math.round(item.sizeMb * 4)),
-          description: description || '',
-          answer_key: answerKey || '',
-          question_count: parseInt(questionCount, 10) || 40,
+          file_size_mb: itemSizeMb,
+          page_count: realPageCount || Math.max(1, Math.round(itemSizeMb * 4)),
+          description: itemDescription || '',
+          answer_key: itemKey || '',
+          question_count: parseInt(itemQuestionCount, 10) || 40,
           is_archived: 0,
           created_at: new Date().toISOString(),
         };
@@ -393,6 +463,9 @@ export default function PdfArsiviPage() {
       console.error(err);
     }
   };
+
+  // Her dosyanın anahtarı PDF sayfasından okunduysa elle soru sayısı / anahtar alanlarına gerek yok
+  const needsManualKey = fileQueue.length === 0 || fileQueue.some(it => it.keyBlockIdx === null);
 
   const fileTypeBadges: Record<string, { label: string; color: string }> = {
     deneme: { label: 'Deneme Sınavı', color: 'bg-purple-100 text-purple-700 dark:bg-purple-950 dark:text-purple-300' },
@@ -592,6 +665,13 @@ export default function PdfArsiviPage() {
                       </button>
                     );
                   })()}
+                  <Link
+                    href={`/ogretmen/pdf-arsivi/${encodeURIComponent(doc.id)}/cozumler`}
+                    className="mt-1.5 block w-full text-left px-2.5 py-1.5 rounded-xl text-[11px] font-bold transition bg-indigo-50 text-indigo-700 hover:bg-indigo-100 dark:bg-indigo-950/40 dark:text-indigo-300"
+                    title="Öğrenci denemeyi bitirince soru soru bu çözümleri görür"
+                  >
+                    ✍️ Soru çözümleri — yaz / düzenle →
+                  </Link>
                 </div>
 
                 {/* Aksiyon Butonları */}
@@ -862,16 +942,23 @@ export default function PdfArsiviPage() {
                   </div>
 
                   <div className="space-y-2 max-h-48 overflow-y-auto pr-1">
-                    {fileQueue.map((item, idx) => (
+                    {fileQueue.map((item) => {
+                      const pc = item.pageCount;
+                      const pageOptions = pc ? Array.from({ length: pc }, (_, k) => k + 1) : [];
+                      const selectedBlock = item.keyBlockIdx !== null ? item.keyBlocks[item.keyBlockIdx] : null;
+                      const trimmed = pc !== null && (item.pageFrom !== 1 || item.pageTo !== pc);
+                      return (
                       <div
-                        key={idx}
+                        key={item.uid}
                         className="p-2.5 bg-slate-50 dark:bg-slate-800/80 rounded-xl border border-slate-200 dark:border-slate-700 space-y-2 text-xs"
                       >
                         <div className="flex items-center justify-between gap-2">
-                          <span className="font-mono text-[11px] text-slate-400 truncate">{item.file.name} ({item.sizeMb} MB)</span>
+                          <span className="font-mono text-[11px] text-slate-400 truncate">
+                            {item.file.name} ({item.sizeMb} MB{pc ? `, ${pc} sayfa` : ''})
+                          </span>
                           <button
                             type="button"
-                            onClick={() => setFileQueue(fileQueue.filter((_, i) => i !== idx))}
+                            onClick={() => setFileQueue(fileQueue.filter((x) => x.uid !== item.uid))}
                             className="text-red-500 hover:text-red-700 p-1"
                             title="Listeden Kaldır"
                           >
@@ -881,22 +968,14 @@ export default function PdfArsiviPage() {
                         <input
                           type="text"
                           value={item.title}
-                          onChange={(e) => {
-                            const newQ = [...fileQueue];
-                            newQ[idx].title = e.target.value;
-                            setFileQueue(newQ);
-                          }}
+                          onChange={(e) => updateItem(item.uid, { title: e.target.value })}
                           placeholder="Deneme / Doküman Başlığı"
                           className="w-full text-xs p-1.5 rounded-lg border border-slate-200 dark:border-slate-600 dark:bg-slate-700 dark:text-white font-medium"
                         />
                         <div className="grid grid-cols-2 gap-2">
                           <select
                             value={item.fileType}
-                            onChange={(e) => {
-                              const newQ = [...fileQueue];
-                              newQ[idx].fileType = e.target.value;
-                              setFileQueue(newQ);
-                            }}
+                            onChange={(e) => updateItem(item.uid, { fileType: e.target.value })}
                             className="text-[11px] p-1.5 rounded-lg border border-slate-200 dark:border-slate-600 dark:bg-slate-700 dark:text-white"
                           >
                             <option value="deneme">Deneme Sınavı</option>
@@ -908,11 +987,7 @@ export default function PdfArsiviPage() {
                           </select>
                           <select
                             value={item.gradeLevel}
-                            onChange={(e) => {
-                              const newQ = [...fileQueue];
-                              newQ[idx].gradeLevel = e.target.value;
-                              setFileQueue(newQ);
-                            }}
+                            onChange={(e) => updateItem(item.uid, { gradeLevel: e.target.value })}
                             className="text-[11px] p-1.5 rounded-lg border border-slate-200 dark:border-slate-600 dark:bg-slate-700 dark:text-white"
                           >
                             <option value="TYT">TYT</option>
@@ -928,8 +1003,78 @@ export default function PdfArsiviPage() {
                             <option value="5">5. Sınıf</option>
                           </select>
                         </div>
+
+                        {/* Sayfa aralığı ve cevap anahtarı sayfası */}
+                        {pc === null ? (
+                          <p className="text-[11px] text-slate-400">Sayfalar okunuyor…</p>
+                        ) : (
+                          <div className="grid grid-cols-2 gap-2 pt-1 border-t border-slate-200/70 dark:border-slate-700">
+                            <div>
+                              <label className="block text-[10px] font-bold text-slate-500 dark:text-slate-400 mb-1">
+                                Soru sayfaları {trimmed && <span className="text-indigo-600 dark:text-indigo-300">(yalnızca bu aralık yüklenir)</span>}
+                              </label>
+                              <div className="flex items-center gap-1">
+                                <input
+                                  type="number" min={1} max={pc} value={item.pageFrom}
+                                  onChange={(e) => updateItem(item.uid, it => { const v = clampPage(Number(e.target.value), pc); return { pageFrom: v, pageTo: Math.max(v, it.pageTo) }; })}
+                                  className="w-full text-[11px] p-1.5 rounded-lg border border-slate-200 dark:border-slate-600 dark:bg-slate-700 dark:text-white"
+                                  aria-label="İlk soru sayfası"
+                                />
+                                <span className="text-slate-400">–</span>
+                                <input
+                                  type="number" min={1} max={pc} value={item.pageTo}
+                                  onChange={(e) => updateItem(item.uid, it => { const v = clampPage(Number(e.target.value), pc); return { pageTo: v, pageFrom: Math.min(v, it.pageFrom) }; })}
+                                  className="w-full text-[11px] p-1.5 rounded-lg border border-slate-200 dark:border-slate-600 dark:bg-slate-700 dark:text-white"
+                                  aria-label="Son soru sayfası"
+                                />
+                              </div>
+                            </div>
+                            <div>
+                              <label className="block text-[10px] font-bold text-slate-500 dark:text-slate-400 mb-1">Cevap anahtarı sayfası</label>
+                              <select
+                                value={item.keyPage}
+                                onChange={(e) => chooseKeyPage(item, e.target.value === '' ? '' : Number(e.target.value))}
+                                className="w-full text-[11px] p-1.5 rounded-lg border border-slate-200 dark:border-slate-600 dark:bg-slate-700 dark:text-white"
+                                aria-label="Cevap anahtarı sayfası"
+                              >
+                                <option value="">Yok / elle gireceğim</option>
+                                {pageOptions.map(p => <option key={p} value={p}>{p}. sayfa</option>)}
+                              </select>
+                            </div>
+                            <div className="col-span-2 text-[11px]">
+                              {item.keyStatus === 'reading' && <span className="text-slate-400">Anahtar okunuyor…</span>}
+                              {item.keyStatus === 'none' && (
+                                <span className="text-amber-700 dark:text-amber-300 font-semibold">Bu sayfada cevap anahtarı bulunamadı. Başka bir sayfa seçin ya da aşağıya elle yazın.</span>
+                              )}
+                              {item.keyStatus === 'found' && item.keyBlocks.length > 1 && (
+                                <div className="flex items-center gap-2 flex-wrap">
+                                  <span className="text-slate-500 dark:text-slate-400">Sayfada {item.keyBlocks.length} ders bulundu, hangisi?</span>
+                                  <select
+                                    value={item.keyBlockIdx ?? ''}
+                                    onChange={(e) => updateItem(item.uid, { keyBlockIdx: e.target.value === '' ? null : Number(e.target.value) })}
+                                    className="text-[11px] p-1 rounded-lg border border-slate-200 dark:border-slate-600 dark:bg-slate-700 dark:text-white"
+                                    aria-label="Cevap anahtarı dersi"
+                                  >
+                                    <option value="">Seçin…</option>
+                                    {item.keyBlocks.map((b, k) => <option key={k} value={k}>{b.heading || `${k + 1}. blok`} ({b.count} soru)</option>)}
+                                  </select>
+                                </div>
+                              )}
+                              {item.keyStatus === 'found' && selectedBlock && (
+                                <div className="mt-1 text-emerald-700 dark:text-emerald-300 font-semibold">
+                                  ✓ {selectedBlock.count} soruluk anahtar{selectedBlock.heading ? ` (${selectedBlock.heading})` : ''}:{' '}
+                                  <span className="font-mono font-normal text-slate-600 dark:text-slate-300">{formatAnswerKey(selectedBlock.key)}</span>
+                                </div>
+                              )}
+                              {item.keyStatus === 'found' && !selectedBlock && item.keyBlocks.length <= 1 && (
+                                <span className="text-amber-700 dark:text-amber-300">Anahtar seçilmedi.</span>
+                              )}
+                            </div>
+                          </div>
+                        )}
                       </div>
-                    ))}
+                      );
+                    })}
                   </div>
                 </div>
               )}
@@ -949,7 +1094,7 @@ export default function PdfArsiviPage() {
                 </div>
               )}
 
-              <div className="grid grid-cols-2 gap-3">
+              <div className={`grid gap-3 ${needsManualKey ? 'grid-cols-2' : 'grid-cols-1'}`}>
                 <div>
                   <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1">Kaynak / Yayın</label>
                   <input
@@ -961,15 +1106,17 @@ export default function PdfArsiviPage() {
                   />
                 </div>
 
-                <div>
-                  <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1">Soru Sayısı</label>
-                  <input
-                    type="number"
-                    value={questionCount}
-                    onChange={(e) => setQuestionCount(e.target.value)}
-                    className="w-full text-xs p-2.5 rounded-xl border border-slate-200 dark:border-slate-700 dark:bg-slate-800 dark:text-white"
-                  />
-                </div>
+                {needsManualKey && (
+                  <div>
+                    <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1">Soru Sayısı</label>
+                    <input
+                      type="number"
+                      value={questionCount}
+                      onChange={(e) => setQuestionCount(e.target.value)}
+                      className="w-full text-xs p-2.5 rounded-xl border border-slate-200 dark:border-slate-700 dark:bg-slate-800 dark:text-white"
+                    />
+                  </div>
+                )}
               </div>
 
               <div>
@@ -983,16 +1130,27 @@ export default function PdfArsiviPage() {
                 />
               </div>
 
-              <div>
-                <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1">Cevap Anahtarı (İsteğe Bağlı)</label>
-                <textarea
-                  rows={2}
-                  value={answerKey}
-                  onChange={(e) => setAnswerKey(e.target.value)}
-                  placeholder="Örn: 1.C, 2.A, 3.D, 4.B, 5.E veya ABCDE..."
-                  className="w-full text-xs p-2.5 rounded-xl border border-slate-200 dark:border-slate-700 dark:bg-slate-800 dark:text-white font-mono"
-                />
-              </div>
+              {needsManualKey ? (
+                <div>
+                  <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1">Cevap Anahtarı (İsteğe Bağlı)</label>
+                  <textarea
+                    rows={2}
+                    value={answerKey}
+                    onChange={(e) => setAnswerKey(e.target.value)}
+                    placeholder="Örn: 1.C, 2.A, 3.D, 4.B, 5.E veya ABCDE..."
+                    className="w-full text-xs p-2.5 rounded-xl border border-slate-200 dark:border-slate-700 dark:bg-slate-800 dark:text-white font-mono"
+                  />
+                  <p className="text-[11px] text-slate-400 mt-1">
+                    {fileQueue.length > 1 && fileQueue.some(it => it.keyBlockIdx !== null)
+                      ? 'Anahtar sayfası seçilen dosyalar o sayfayı kullanır; bu alan yalnızca anahtarı bulunmayan dosyalara uygulanır.'
+                      : 'Boş kalırsa deneme anahtarsız kaydedilir; anahtar sonradan karttan eklenebilir.'}
+                  </p>
+                </div>
+              ) : (
+                <p className="text-[11px] text-emerald-700 dark:text-emerald-300 font-semibold">
+                  ✓ Soru sayısı ve cevap anahtarı seçilen anahtar sayfasından alınacak.
+                </p>
+              )}
 
               <div className="flex justify-end gap-2 pt-4 border-t border-slate-100 dark:border-slate-800">
                 <button
