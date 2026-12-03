@@ -51,3 +51,8 @@ public/uploads/pdfs/*.pdf
 
 # scripts/set-passwords.js çıktısı (açık parolalar)
 data/yerel-parolalar.txt
+
+# yerel yedekler ve gecici dosyalar
+data/app.db.bak*
+.claude/launch.json
+
