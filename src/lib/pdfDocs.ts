@@ -196,6 +196,26 @@ export async function updatePdfAnswerKey(id: string, answerKey: string, question
   return true;
 }
 
+// Başlık, açıklama ya da (sayfalar kesildiğinde) dosya bilgilerini günceller. PDF yoksa false döner.
+export type PdfDocumentPatch = Partial<Pick<PdfDocument, 'title' | 'description' | 'file_size_mb' | 'page_count' | 'blob_path'>> & { file_data?: string | null };
+export async function updatePdfDocument(id: string, patch: PdfDocumentPatch): Promise<boolean> {
+  const db = await getDb();
+  const exists = db.exec('SELECT 1 FROM pdf_documents WHERE id = ? LIMIT 1', [id]);
+  if (!exists.length || !exists[0].values.length) return false;
+  const sets: string[] = [];
+  const params: (string | number | null)[] = [];
+  for (const [k, v] of Object.entries(patch)) {
+    if (v === undefined) continue;
+    sets.push(`${k} = ?`);
+    params.push(v === null ? null : typeof v === 'number' ? v : String(v));
+  }
+  if (!sets.length) return true;
+  params.push(id);
+  db.run(`UPDATE pdf_documents SET ${sets.join(', ')} WHERE id = ?`, params);
+  await commitDb();
+  return true;
+}
+
 export async function archivePdfDocument(id: string, isArchived: boolean = true): Promise<boolean> {
   const db = await getDb();
   db.run('UPDATE pdf_documents SET is_archived = ? WHERE id = ?', [isArchived ? 1 : 0, id]);

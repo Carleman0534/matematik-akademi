@@ -25,7 +25,7 @@ import {
 import type { PdfDocument } from '@/lib/pdfDocs';
 import { parseAnswerKey } from '@/lib/pdfExtraction/answerKey';
 import { formatAnswerKey, pickAnswerKeyBlock, type AnswerKeyBlock } from '@/lib/pdfExtraction/answerKeyPage';
-import { inspectPdf, readAnswerKeyPage, trimPdfPages } from '@/lib/pdfTools';
+import { inspectPdf, readAnswerKeyPage, trimPdfPages, countPdfPages } from '@/lib/pdfTools';
 import { SubTabBar } from '@/components/SubTabBar';
 import {
   saveClientPdfDoc,
@@ -120,6 +120,75 @@ export default function PdfArsiviPage() {
     }
   };
   const [isPreviewFullscreen, setIsPreviewFullscreen] = useState(false);
+
+  // PDF düzenleme: başlık, açıklama ve tutulacak sayfa aralığı
+  const [editDoc, setEditDoc] = useState<PdfDocument | null>(null);
+  const [editTitle, setEditTitle] = useState('');
+  const [editDescription, setEditDescription] = useState('');
+  const [editPageCount, setEditPageCount] = useState<number | null>(null); // dosyadan okunan gerçek sayfa sayısı
+  const [editFrom, setEditFrom] = useState(1);
+  const [editTo, setEditTo] = useState(1);
+  const [editSaving, setEditSaving] = useState(false);
+  const [editError, setEditError] = useState('');
+  const [fileVersion, setFileVersion] = useState<Record<string, number>>({}); // kesilen dosyanın önbelleğini aşmak için
+
+  const openEditor = async (doc: PdfDocument) => {
+    setEditDoc(doc);
+    setEditTitle(doc.title);
+    setEditDescription(doc.description || '');
+    setEditError('');
+    setEditPageCount(null);
+    setEditFrom(1);
+    setEditTo(doc.page_count || 1);
+    try {
+      const res = await fetch(`/api/pdf-documents/${encodeURIComponent(doc.id)}/file`, { cache: 'no-store' });
+      if (!res.ok || res.headers.get('X-Pdf-Fallback')) throw new Error('dosya yok');
+      const n = await countPdfPages(await res.arrayBuffer());
+      setEditPageCount(n);
+      setEditTo(n);
+    } catch {
+      setEditPageCount(0); // dosya okunamadı: sayfa kesme kapalı, başlık düzenlenebilir
+    }
+  };
+
+  const saveEdit = async () => {
+    if (!editDoc) return;
+    const title = editTitle.trim();
+    if (!title) { setEditError('Başlık boş olamaz.'); return; }
+    const trimming = Boolean(editPageCount && (editFrom !== 1 || editTo !== editPageCount));
+    if (trimming && !window.confirm(`Yalnızca ${editFrom}–${editTo}. sayfalar kalacak, diğer sayfalar dosyadan kalıcı olarak silinecek. Devam edilsin mi?`)) return;
+    setEditSaving(true);
+    setEditError('');
+    try {
+      const body: Record<string, unknown> = { title, description: editDescription.trim() };
+      if (trimming) { body.pageFrom = editFrom; body.pageTo = editTo; }
+      const res = await fetch(`/api/pdf-documents/${encodeURIComponent(editDoc.id)}`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(body),
+      });
+      const d = await res.json().catch(() => ({}));
+      if (!res.ok || !d?.success) throw new Error(d?.error || `Kaydedilemedi (${res.status}).`);
+      const updated: PdfDocument = {
+        ...editDoc,
+        title,
+        description: d.trimmed && !editDescription.trim() ? `(${editFrom}–${editTo}. sayfalar alındı)` : editDescription.trim(),
+        page_count: d.pageCount ?? editDoc.page_count,
+        file_size_mb: d.fileSizeMb ?? editDoc.file_size_mb,
+      };
+      if (d.trimmed) {
+        await removeClientPdfDoc(editDoc.id); // tarayıcıdaki eski kopya artık geçersiz
+        setFileVersion(prev => ({ ...prev, [editDoc.id]: Date.now() }));
+      }
+      await saveClientPdfDoc(updated);
+      setDocs(prev => prev.map(x => (x.id === updated.id ? updated : x)));
+      setEditDoc(null);
+    } catch (e) {
+      setEditError(e instanceof Error ? e.message : String(e));
+    } finally {
+      setEditSaving(false);
+    }
+  };
 
   // Upload Form & Queue State
   const [fileQueue, setFileQueue] = useState<FileQueueItem[]>([]);
@@ -637,6 +706,14 @@ export default function PdfArsiviPage() {
                     <div className="min-w-0 flex-1">
                       <h3 className="font-bold text-slate-900 dark:text-white text-sm leading-snug line-clamp-2">
                         {doc.title}
+                        <button
+                          type="button"
+                          onClick={() => openEditor(doc)}
+                          className="ml-1.5 align-middle text-[11px] font-bold text-indigo-600 hover:text-indigo-800 dark:text-indigo-300"
+                          title="Başlığı, açıklamayı ya da tutulacak sayfaları düzenle"
+                        >
+                          ✏️ Düzenle
+                        </button>
                       </h3>
                       <p className="text-xs text-slate-500 dark:text-slate-400 mt-1 line-clamp-2">
                         {doc.description || doc.topic || 'Açıklama belirtilmemiş.'}
@@ -686,6 +763,7 @@ export default function PdfArsiviPage() {
                         safeUrl = doc.file_path && (doc.file_path.startsWith('/api') || doc.file_path.startsWith('http') || doc.file_path.startsWith('data:'))
                           ? doc.file_path
                           : `/api/pdf-documents/${doc.id}/file`;
+                        if (fileVersion[doc.id] && !safeUrl.startsWith('data:')) safeUrl += `${safeUrl.includes('?') ? '&' : '?'}v=${fileVersion[doc.id]}`;
                       }
                       setPreviewDoc({ url: safeUrl, title: doc.title });
                     }}
@@ -791,6 +869,87 @@ export default function PdfArsiviPage() {
                 className="px-5 py-2 text-xs font-bold bg-indigo-600 hover:bg-indigo-700 text-white rounded-xl shadow-sm disabled:opacity-60"
               >
                 {keySaving ? 'Kaydediliyor…' : 'Kaydet'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* PDF Düzenleme Modalı: başlık, açıklama, sayfa aralığı */}
+      {editDoc && (
+        <div className="fixed inset-0 z-50 bg-black/50 backdrop-blur-sm flex items-center justify-center p-4">
+          <div className="bg-white dark:bg-slate-900 rounded-3xl max-w-lg w-full p-6 shadow-xl border border-slate-200 dark:border-slate-800 space-y-4">
+            <div className="flex items-start justify-between gap-3">
+              <div>
+                <h3 className="text-base font-bold text-slate-900 dark:text-white">PDF'i Düzenle</h3>
+                <p className="text-xs text-slate-500 mt-0.5 line-clamp-1">{editDoc.file_name}</p>
+              </div>
+              <button onClick={() => setEditDoc(null)} className="p-1.5 rounded-xl hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-400">
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <div>
+              <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1">Başlık</label>
+              <input
+                type="text"
+                value={editTitle}
+                onChange={e => setEditTitle(e.target.value)}
+                autoFocus
+                className="w-full text-sm p-2.5 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 dark:text-white focus:outline-none focus:border-indigo-500"
+              />
+            </div>
+            <div>
+              <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1">Açıklama / Konu</label>
+              <input
+                type="text"
+                value={editDescription}
+                onChange={e => setEditDescription(e.target.value)}
+                className="w-full text-xs p-2.5 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 dark:text-white focus:outline-none focus:border-indigo-500"
+              />
+            </div>
+            <div>
+              <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1">Tutulacak sayfalar</label>
+              {editPageCount === null ? (
+                <p className="text-[11px] text-slate-400">Dosya okunuyor…</p>
+              ) : editPageCount === 0 ? (
+                <p className="text-[11px] text-amber-700 dark:text-amber-300">Dosya sunucuda bulunamadığı için sayfa kesme yapılamıyor; başlık ve açıklama düzenlenebilir.</p>
+              ) : (
+                <>
+                  <div className="flex items-center gap-2">
+                    <input
+                      type="number" min={1} max={editPageCount} value={editFrom}
+                      onChange={e => { const v = clampPage(Number(e.target.value), editPageCount); setEditFrom(v); if (v > editTo) setEditTo(v); }}
+                      className="w-24 text-xs p-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 dark:text-white"
+                      aria-label="İlk sayfa"
+                    />
+                    <span className="text-slate-400">–</span>
+                    <input
+                      type="number" min={1} max={editPageCount} value={editTo}
+                      onChange={e => { const v = clampPage(Number(e.target.value), editPageCount); setEditTo(v); if (v < editFrom) setEditFrom(v); }}
+                      className="w-24 text-xs p-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 dark:text-white"
+                      aria-label="Son sayfa"
+                    />
+                    <span className="text-xs text-slate-500 dark:text-slate-400">/ {editPageCount} sayfa</span>
+                  </div>
+                  <p className={`text-[11px] mt-1.5 ${editFrom !== 1 || editTo !== editPageCount ? 'text-amber-700 dark:text-amber-300 font-semibold' : 'text-slate-400'}`}>
+                    {editFrom !== 1 || editTo !== editPageCount
+                      ? `Yalnızca ${editFrom}–${editTo}. sayfalar kalır; diğer sayfalar dosyadan kalıcı olarak silinir. Bu denemeyi çözmüş öğrencilerin sonuçları etkilenmez.`
+                      : 'Tüm sayfalar tutuluyor. Örneğin kapak ve cevap anahtarı sayfalarını çıkarmak için aralığı daraltın.'}
+                  </p>
+                </>
+              )}
+            </div>
+            {editError && <p className="text-xs font-semibold text-rose-600">{editError}</p>}
+            <div className="flex justify-end gap-2">
+              <button onClick={() => setEditDoc(null)} className="px-4 py-2 text-xs font-semibold text-slate-600 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800 rounded-xl">
+                Vazgeç
+              </button>
+              <button
+                onClick={saveEdit}
+                disabled={editSaving || editPageCount === null}
+                className="px-5 py-2 text-xs font-bold bg-indigo-600 hover:bg-indigo-700 text-white rounded-xl shadow-sm disabled:opacity-60"
+              >
+                {editSaving ? 'Kaydediliyor…' : 'Kaydet'}
               </button>
             </div>
           </div>

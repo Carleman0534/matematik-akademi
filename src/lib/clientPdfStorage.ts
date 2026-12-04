@@ -134,13 +134,14 @@ export function mergeClientAndServerDocs(serverDocs: PdfDocument[]): PdfDocument
 
   serverDocs.forEach((d) => serverMap.set(d.id, d));
 
-  // Yerel dokümanlar öncelikli olarak başa gelir, sonra sunucu dokümanları eklenir
+  // Yerel dokümanlar başa gelir; sunucuda da kaydı olanlar için sunucudaki (güncel) bilgi kullanılır,
+  // böylece başka bir cihazda yapılan başlık/sayfa düzenlemeleri tarayıcıdaki eski kopyanın altında kalmaz.
   const result: PdfDocument[] = [];
   const addedIds = new Set<string>();
 
   for (const d of localDocs) {
     if (!addedIds.has(d.id)) {
-      result.push(d);
+      result.push(serverMap.get(d.id) ?? d);
       addedIds.add(d.id);
     }
   }

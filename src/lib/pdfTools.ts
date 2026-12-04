@@ -56,6 +56,14 @@ export async function inspectPdf(file: File): Promise<PdfInspection> {
   }
 }
 
+// Yalnızca sayfa sayısı (arşivdeki dosyayı düzenlerken gerçek değeri göstermek için)
+export async function countPdfPages(bytes: ArrayBuffer): Promise<number> {
+  const pdfjs = await import('pdfjs-dist');
+  pdfjs.GlobalWorkerOptions.workerSrc = new URL('pdfjs-dist/build/pdf.worker.min.mjs', import.meta.url).toString();
+  const doc = await pdfjs.getDocument({ data: new Uint8Array(bytes) }).promise;
+  try { return doc.numPages; } finally { await doc.loadingTask.destroy(); }
+}
+
 // Belirli bir sayfadaki anahtar bloklarını çıkarır (öğretmen sayfayı elle seçtiğinde).
 export async function readAnswerKeyPage(file: File, pageNo: number): Promise<AnswerKeyBlock[]> {
   const { pdfjs, doc } = await openPdf(file);
