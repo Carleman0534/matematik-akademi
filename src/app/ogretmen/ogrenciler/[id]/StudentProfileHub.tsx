@@ -574,6 +574,14 @@ export function StudentProfileHub({ initialData, questionBankNode, studentFormsN
                 <Sparkles className="h-3.5 w-3.5 text-amber-500" />
                 Özel Deneme Oluştur (AI / PDF)
               </Link>
+              <Link
+                href={`${basePath}/tekrar`}
+                className="btn-secondary text-xs inline-flex items-center gap-1"
+                title="Öğrencinin yanlış ve boş sorularından kişisel tekrar denemesi"
+              >
+                <span aria-hidden>🔁</span>
+                Yanlışlarından Tekrar Denemesi
+              </Link>
             </div>
           </div>
 

@@ -767,6 +767,70 @@ test('oturum çerezi: başka anahtarla imzalanan çerez geçersizdir', async () 
   assert.equal(await verifySession(foreign), null);
 });
 
+// ============ Yanlışlarımdan tekrar denemesi ============
+import { isPlaceholderText, hasContent, chooseCandidates, seededShuffle, spreadTopics, gradeRetake, isMastered, letterOptions, type RetakeCandidate } from './retake/retakeCore.ts';
+
+const cand = (o: Partial<RetakeCandidate> & { key: string }): RetakeCandidate => ({
+  pdfId: 'p1', pdfTitle: 'Deneme', questionNo: 1, status: 'wrong', studentAnswer: 'A', correctAnswer: 'B', topicName: null,
+  imageUrl: '/x.png', questionText: null, options: null, solutionText: null, answeredAt: '2026-12-01 10:00:00', wrongTimes: 1, mastered: false, ...o,
+});
+
+test('tekrar denemesi: yer tutucu metin içerik sayılmaz, görsel ya da gerçek metin sayılır', () => {
+  assert.equal(isPlaceholderText('MEB Deneme — Soru 7'), true);
+  assert.equal(isPlaceholderText('Deneme - Soru 12'), true);
+  assert.equal(isPlaceholderText(''), true);
+  assert.equal(isPlaceholderText('Bir kutuda 20 tane top vardır. Buna göre kaç top kalır?'), false);
+  assert.equal(hasContent({ imageUrl: null, questionText: 'MEB Deneme — Soru 7' }), false);
+  assert.equal(hasContent({ imageUrl: '/uploads/q_1.png', questionText: null }), true);
+  assert.equal(hasContent({ imageUrl: null, questionText: 'Bir kutuda 20 tane top vardır. Kaç top kalır?' }), true);
+});
+test('tekrar denemesi: aday seçimi içeriksiz, öğrenilmiş ve (istenmezse) boş soruları eler; çok yanlış yapılan öne gelir', () => {
+  const all = [
+    cand({ key: 'p1:1', questionNo: 1 }),
+    cand({ key: 'p1:2', questionNo: 2, imageUrl: null }),                       // içerik yok
+    cand({ key: 'p1:3', questionNo: 3, mastered: true }),                       // öğrenildi
+    cand({ key: 'p1:4', questionNo: 4, status: 'blank', studentAnswer: null }), // boş
+    cand({ key: 'p1:5', questionNo: 5, wrongTimes: 3 }),                        // tekrar tekrar yanlış
+    cand({ key: 'p2:1', pdfId: 'p2', questionNo: 1, answeredAt: '2026-12-03 10:00:00' }),
+  ];
+  assert.deepEqual(chooseCandidates(all, { max: 10, includeBlank: true }).map(c => c.key), ['p1:5', 'p2:1', 'p1:1', 'p1:4']);
+  assert.deepEqual(chooseCandidates(all, { max: 10, includeBlank: false }).map(c => c.key), ['p1:5', 'p2:1', 'p1:1']);
+  assert.deepEqual(chooseCandidates(all, { max: 2, includeBlank: true }).map(c => c.key), ['p1:5', 'p2:1']);
+  assert.deepEqual(chooseCandidates(all, { max: 10, includeBlank: true, pdfIds: ['p2'] }).map(c => c.key), ['p2:1']);
+  assert.equal(chooseCandidates(all, { max: 10, includeBlank: true, includeMastered: true }).length, 5);
+});
+test('tekrar denemesi: karıştırma tohumlu ve eleman kaybetmez; aynı konu art arda gelmez', () => {
+  const a = seededShuffle([1, 2, 3, 4, 5, 6, 7, 8], 42);
+  assert.deepEqual(a, seededShuffle([1, 2, 3, 4, 5, 6, 7, 8], 42));
+  assert.deepEqual([...a].sort(), [1, 2, 3, 4, 5, 6, 7, 8]);
+  const t = spreadTopics(['A', 'A', 'B', 'B', 'A'].map((topicName, i) => ({ topicName, i })));
+  assert.deepEqual(t.map(x => x.topicName), ['A', 'B', 'A', 'B', 'A']);
+  assert.equal(t.length, 5);
+  // uygulanamayan dağılımda (3 A, 1 B) eleman kaybetmeden en iyi çaba
+  assert.equal(spreadTopics(['A', 'A', 'B', 'A'].map(topicName => ({ topicName }))).length, 4);
+});
+test('tekrar denemesi: puanlama (doğru/yanlış/boş, net = D − Y/3), geçersiz harf boş sayılır', () => {
+  const r = gradeRetake([{ position: 1, correct: 'A' }, { position: 2, correct: 'B' }, { position: 3, correct: 'C' }, { position: 4, correct: 'D' }],
+    { '1': 'a', '2': 'C', '3': 'Z' });
+  assert.deepEqual([r.correctCount, r.wrongCount, r.blankCount], [1, 1, 2]);
+  assert.equal(r.net, 0.67);
+  assert.deepEqual(r.details.map(d => d.isCorrect), [true, false, null, null]);
+  assert.equal(gradeRetake([{ position: 1, correct: 'A' }], { '1': 'B' }).net, 0); // eksiye düşmez
+});
+test('tekrar denemesi: öğrenildi = farklı iki günde doğru ve son deneme doğru', () => {
+  assert.equal(isMastered([]), false);
+  assert.equal(isMastered([{ isCorrect: true, day: '2026-12-01' }]), false);
+  assert.equal(isMastered([{ isCorrect: true, day: '2026-12-01' }, { isCorrect: true, day: '2026-12-01' }]), false); // aynı gün
+  assert.equal(isMastered([{ isCorrect: true, day: '2026-12-01' }, { isCorrect: true, day: '2026-12-04' }]), true);
+  assert.equal(isMastered([{ isCorrect: true, day: '2026-12-01' }, { isCorrect: true, day: '2026-12-04' }, { isCorrect: false, day: '2026-12-09' }]), false);
+  assert.equal(isMastered([{ isCorrect: true, day: '2026-12-01' }, { isCorrect: null, day: '2026-12-02' }, { isCorrect: true, day: '2026-12-03' }]), true);
+});
+test('tekrar denemesi: şık listesi seçeneklerden, yoksa doğru şıktan türetilir', () => {
+  assert.deepEqual(letterOptions('B', { A: '1', B: '2', C: '3', D: '4' }), ['A', 'B', 'C', 'D']);
+  assert.deepEqual(letterOptions('C', null), ['A', 'B', 'C', 'D']);
+  assert.deepEqual(letterOptions('E', null), ['A', 'B', 'C', 'D', 'E']);
+});
+
 // ============ Yapay zekâ çözüm taslağı yanıtı ============
 import { parseSolutionDrafts } from './ai/solutionDraftParse.ts';
 

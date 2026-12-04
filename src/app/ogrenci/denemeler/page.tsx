@@ -10,6 +10,17 @@ import {
   Award
 } from 'lucide-react';
 
+interface RetakeCard {
+  id: string;
+  title: string;
+  status: string;
+  questionCount: number;
+  correctCount: number | null;
+  wrongCount: number | null;
+  blankCount: number | null;
+  netScore: number | null;
+}
+
 interface StudentExamDisplay {
   id: string;
   title: string;
@@ -45,6 +56,17 @@ export default function OgrenciDenemelerPage() {
     expired: [],
   });
   const [loading, setLoading] = useState(true);
+  const [retakes, setRetakes] = useState<RetakeCard[]>([]);
+
+  // Öğretmenin yanlışlardan hazırladığı tekrar denemeleri (öğretmen önizlemesinde liste boş gelir; sorun değil)
+  useEffect(() => {
+    let alive = true;
+    fetch('/api/retake-exams', { cache: 'no-store' })
+      .then(r => (r.ok ? r.json() : null))
+      .then(d => { if (alive && d?.success && Array.isArray(d.retakes)) setRetakes(d.retakes); })
+      .catch(() => {});
+    return () => { alive = false; };
+  }, []);
 
   useEffect(() => {
     if (tabParam && validTabs.includes(tabParam as any)) {
@@ -121,6 +143,36 @@ export default function OgrenciDenemelerPage() {
           Öğretmeninizin size atadığı deneme sınavlarını çözün, sürenizi takip edin ve sonuçlarınızı inceleyin.
         </p>
       </div>
+
+      {/* Yanlışlarımdan Tekrar Denemeleri */}
+      {retakes.length > 0 && (
+        <div className="bg-white dark:bg-slate-900 p-5 rounded-3xl border border-amber-200 dark:border-amber-900/60 shadow-sm space-y-3">
+          <div>
+            <h2 className="text-sm font-bold text-slate-900 dark:text-white">🔁 Yanlışlarımdan Tekrar Denemeleri</h2>
+            <p className="text-[11px] text-slate-500 dark:text-slate-400">Öğretmenin, denemelerde yanlış ya da boş bıraktığın sorulardan hazırladı.</p>
+          </div>
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+            {retakes.map(r => (
+              <div key={r.id} className="rounded-2xl border border-slate-200 dark:border-slate-800 p-4 flex items-center justify-between gap-3">
+                <div className="min-w-0">
+                  <p className="text-sm font-bold text-slate-900 dark:text-white truncate">{r.title}</p>
+                  <p className="text-[11px] text-slate-500">
+                    {r.status === 'completed'
+                      ? `${r.correctCount} doğru · ${r.wrongCount} yanlış · ${r.blankCount} boş · ${r.netScore} net`
+                      : `${r.questionCount} soru`}
+                  </p>
+                </div>
+                <Link
+                  href={`/ogrenci/denemeler/tekrar/${encodeURIComponent(r.id)}`}
+                  className={`shrink-0 px-4 py-2 rounded-xl text-xs font-bold ${r.status === 'completed' ? 'bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-200' : 'bg-indigo-600 text-white'}`}
+                >
+                  {r.status === 'completed' ? 'Sonucu gör' : r.status === 'in_progress' ? 'Devam et' : 'Çöz'}
+                </Link>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
 
       {/* Kategori Sekmeleri */}
       <div className="flex items-center gap-2 overflow-x-auto pb-1">
