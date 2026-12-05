@@ -11,6 +11,7 @@ import {
   Users,
   AlertTriangle,
 } from 'lucide-react';
+import { confirmAndDeleteStudentResult } from '@/lib/deleteStudentResultClient';
 
 interface SheetInfo {
   title: string;
@@ -117,6 +118,18 @@ export default function HizliOptikGirisPage({
     }
   };
 
+  // Yanlışlıkla kaydedilen sonucu geri al (önce özet gösterilip onay alınır)
+  const undoSaved = async () => {
+    setError('');
+    const out = await confirmAndDeleteStudentResult(examId, selectedStudentId, studentName);
+    if (out.status === 'deleted') {
+      setSuccessResult(null);
+      setNeedOverwrite(null);
+    } else if (out.status === 'error') {
+      setError(out.error);
+    }
+  };
+
   const answeredCount = Object.keys(answers).length;
   const questions = Array.from({ length: questionCount }, (_, i) => i + 1);
   const studentName = students.find((s) => s.id === selectedStudentId)?.full_name || '';
@@ -194,9 +207,14 @@ export default function HizliOptikGirisPage({
               </span>
             ))}
           </div>
-          <Link href={`/ogretmen/ogrenciler/${selectedStudentId}`} className="inline-block text-xs font-bold text-indigo-700 hover:underline">
-            {studentName} profilini aç →
-          </Link>
+          <div className="flex flex-wrap items-center gap-4">
+            <Link href={`/ogretmen/ogrenciler/${selectedStudentId}`} className="inline-block text-xs font-bold text-indigo-700 hover:underline">
+              {studentName} profilini aç →
+            </Link>
+            <button type="button" onClick={undoSaved} className="text-xs font-bold text-rose-600 hover:underline">
+              Yanlışlıkla mı girdiniz? Bu sonucu sil
+            </button>
+          </div>
         </div>
       )}
 

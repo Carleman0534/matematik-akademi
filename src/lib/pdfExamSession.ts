@@ -1,5 +1,6 @@
 import 'server-only';
 import type { Database } from 'sql.js';
+import { isTeacherEntered } from './teacherEntry';
 
 // Öğrencinin bir PDF denemesindeki oturumu: ne zaman başladı, bitirdi mi, süre sınırı ve (bittiyse) sonuçlar.
 
@@ -26,6 +27,7 @@ export interface PdfExamSessionState {
   serverNow: string;           // istemci saat farkını düzeltmek için
   result: { correctCount: number; wrongCount: number; blankCount: number; netScore: number; totalDurationSeconds: number } | null;
   details: PdfExamResultDetail[];
+  teacherEntered: boolean;                 // teslim edilmiş sonuç öğretmen tarafından girilmiş (öğrenci kendisi gönderirse yerine geçer)
   pendingGrade: boolean;                   // teslim edildi ama cevap anahtarı olmadığı için henüz puanlanmadı
   progress: Record<string, string> | null; // sunucuya kaydedilmiş cevap taslağı (soru no → şık); teslimden sonra null
 }
@@ -95,6 +97,7 @@ export function getPdfExamSessionState(db: Database, examId: string, studentId: 
   }
   const state: PdfExamSessionState = {
     progress,
+    teacherEntered: isTeacherEntered(db, examId, studentId),
     pendingGrade: Boolean(sess?.submitted_at && sess?.pending_answers),
     startedAt: sqliteToIso(sess?.started_at),
     submittedAt: sqliteToIso(sess?.submitted_at),

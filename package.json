@@ -8,7 +8,7 @@
     "start": "next start",
     "lint": "eslint",
     "typecheck": "tsc --noEmit",
-    "test": "node --no-warnings --test src/lib/logic.test.ts",
+    "test": "node --no-warnings --test src/lib/logic.test.ts src/lib/examResultDelete.test.ts",
     "rls": "node scripts/rls-check.mjs",
     "check": "npm run typecheck && npm run lint && npm test && npm run build"
   },

@@ -235,6 +235,9 @@ export default function OgrenciSinavOdasiPage({
   const [showSubmitModal, setShowSubmitModal] = useState(false);
   const [isSubmitted, setIsSubmitted] = useState(isViewOnly);
   const [examResult, setExamResult] = useState<any | null>(null);
+  // Sonuç öğretmen tarafından öğrenci adına girilmişse öğrenci denemeyi kendisi çözüp bunun yerine geçirebilir
+  const [teacherEntered, setTeacherEntered] = useState(false);
+  const [restarting, setRestarting] = useState(false);
   const isUnlimited = exam.duration_min <= 0;
   const timeLeftSec = Math.max(0, exam.duration_min * 60 - elapsedSec);
 
@@ -319,6 +322,7 @@ export default function OgrenciSinavOdasiPage({
           if (sess.serverNow) setClockOffsetMs(new Date(sess.serverNow).getTime() - Date.now());
           if (sess.submittedAt && sess.result) {
             applyResult(sess.result, sess.details || []);
+            setTeacherEntered(Boolean(sess.teacherEntered));
             localStorage.removeItem(`exam_answers_${examId}`);
           } else if (sess.submittedAt && sess.pendingGrade) {
             setPendingGrade(true);
@@ -344,6 +348,31 @@ export default function OgrenciSinavOdasiPage({
     }
     loadExamDetails();
   }, [examId]);
+
+  // Öğretmenin girdiği sonucu kaldırıp denemeyi öğrencinin kendisi çözmesi için yeniden başlatır
+  const restartMine = async () => {
+    if (!window.confirm('Öğretmenin senin adına girdiği sonuç silinecek ve denemeyi baştan çözeceksin. Devam edilsin mi?')) return;
+    setRestarting(true);
+    setSubmitError('');
+    try {
+      const res = await fetch(`/api/pdf-documents/${encodeURIComponent(examId)}/session`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ action: 'restart' }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || !data?.success) {
+        setSubmitError(data?.error || `Deneme yeniden başlatılamadı (${res.status}).`);
+        setRestarting(false);
+        return;
+      }
+      localStorage.removeItem(`exam_answers_${examId}`);
+      window.location.href = `/ogrenci/denemeler/${encodeURIComponent(examId)}/coz`; // viewOnly olmadan, çözme ekranı
+    } catch {
+      setSubmitError('Sunucuya ulaşılamadı. Bağlantınızı kontrol edip tekrar deneyin.');
+      setRestarting(false);
+    }
+  };
 
   // 4. Sınavı Tamamlama & Gönderme
   const handleFinalSubmit = async () => {
@@ -637,6 +666,23 @@ export default function OgrenciSinavOdasiPage({
         <div className="p-4 bg-amber-50 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-900 rounded-2xl text-xs font-semibold text-amber-800 dark:text-amber-300 flex items-start gap-2">
           <AlertTriangle className="w-4 h-4 shrink-0" />
           <span>Bu deneme için cevap anahtarı tanımlı değil; sınavı bitirdiğinizde cevaplarınız puanlanamaz. Öğretmeninizle iletişime geçin.</span>
+        </div>
+      )}
+
+      {/* Sonuç öğretmen tarafından girildiyse öğrenci denemeyi kendisi çözebilir */}
+      {isSubmitted && examResult && teacherEntered && !previewStudentId && (
+        <div className="p-4 bg-amber-50 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-900 rounded-2xl text-xs text-amber-900 dark:text-amber-200 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <span>
+            <strong>Bu sonucu öğretmenin senin adına girdi.</strong> Denemeyi kendin çözmek istersen aşağıdaki düğmeye bas; öğretmenin girdiği sonuç silinir ve senin cevapların geçerli olur.
+          </span>
+          <button
+            type="button"
+            onClick={restartMine}
+            disabled={restarting}
+            className="shrink-0 px-4 py-2 rounded-xl bg-amber-600 hover:bg-amber-700 text-white font-bold disabled:opacity-60"
+          >
+            {restarting ? 'Hazırlanıyor…' : 'Denemeyi kendim çözeceğim'}
+          </button>
         </div>
       )}
 

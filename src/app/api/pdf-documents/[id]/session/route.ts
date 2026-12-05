@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { getDb, commitDb } from '@/lib/db/database';
 import { getSession } from '@/lib/auth';
 import { getPdfExamSessionState, startPdfExamSession, saveExamProgress } from '@/lib/pdfExamSession';
+import { deleteStudentResult } from '@/lib/examResultDelete';
 
 export const dynamic = 'force-dynamic';
 
@@ -42,8 +43,9 @@ export async function PUT(req: NextRequest, ctx: { params: Promise<{ id: string 
   return NextResponse.json({ success: true, saved: wrote });
 }
 
-// POST: denemeyi başlat (ilk açılışta başlangıç anı kaydedilir, sonraki açılışlarda değişmez)
-export async function POST(_req: NextRequest, ctx: { params: Promise<{ id: string }> }) {
+// POST: denemeyi başlat (ilk açılışta başlangıç anı kaydedilir, sonraki açılışlarda değişmez).
+// { action: 'restart' }: öğretmenin öğrenci adına girdiği sonucu kaldırıp öğrencinin denemeyi kendisinin çözmesini sağlar.
+export async function POST(req: NextRequest, ctx: { params: Promise<{ id: string }> }) {
   const session = await getSession();
   if (!session) {
     return NextResponse.json({ success: false, error: 'Oturum gerekli.' }, { status: 401 });
@@ -52,8 +54,21 @@ export async function POST(_req: NextRequest, ctx: { params: Promise<{ id: strin
     return NextResponse.json({ success: false, error: 'Denemeyi yalnızca öğrenci hesabı başlatabilir.' }, { status: 403 });
   }
   const { id } = await ctx.params;
+  const body = await req.json().catch(() => ({}));
   const db = await getDb();
   const before = getPdfExamSessionState(db, id, session.studentId);
+
+  if (body?.action === 'restart') {
+    // Yalnızca öğretmen girişi kaldırılabilir; öğrencinin kendi sonucu yeniden çözülerek değiştirilemez
+    if (!before.submittedAt || !before.teacherEntered) {
+      return NextResponse.json({ success: false, error: 'Yeniden çözmek için öğretmenin girdiği bir sonuç olmalı.' }, { status: 409 });
+    }
+    deleteStudentResult(db, id, session.studentId, `student:${session.studentId}`);
+    startPdfExamSession(db, id, session.studentId);
+    await commitDb();
+    return NextResponse.json({ success: true, ...getPdfExamSessionState(db, id, session.studentId) });
+  }
+
   if (!before.submittedAt && !before.startedAt) {
     startPdfExamSession(db, id, session.studentId);
     await commitDb();

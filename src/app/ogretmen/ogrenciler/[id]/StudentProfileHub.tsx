@@ -31,6 +31,7 @@ import {
 } from 'lucide-react';
 import type { StudentProfileData } from '@/lib/studentProfile';
 import { INITIAL_LGS_TOPICS } from '@/lib/ai/lgsCurriculum';
+import { confirmAndDeleteStudentResult } from '@/lib/deleteStudentResultClient';
 
 interface Props {
   initialData: StudentProfileData;
@@ -1584,13 +1585,29 @@ export function StudentProfileHub({ initialData, questionBankNode, studentFormsN
                 Öğrencinin Çözüm Ekranını Yeni Sekmede Aç
               </Link>
 
-              <button
-                type="button"
-                onClick={() => setInspectingExam(null)}
-                className="rounded-xl bg-slate-900 px-4 py-2 text-xs font-bold text-white hover:bg-slate-800 dark:bg-white dark:text-slate-900"
-              >
-                İncelemeyi Kapat
-              </button>
+              <div className="flex items-center gap-2">
+                {inspectingExam.status === 'completed' && !inspectingExam.is_study_plan && (
+                  <button
+                    type="button"
+                    onClick={async () => {
+                      const out = await confirmAndDeleteStudentResult(inspectingExam.exam_id, student.id, student.full_name || '');
+                      if (out.status === 'deleted') window.location.reload();
+                      else if (out.status === 'error') window.alert(out.error);
+                    }}
+                    className="rounded-xl border border-rose-200 px-3 py-2 text-xs font-bold text-rose-600 hover:bg-rose-50 dark:border-rose-900 dark:hover:bg-rose-950/40"
+                    title="Yanlışlıkla girilen ya da hatalı bir sonucu geri al"
+                  >
+                    🗑️ Bu sonucu sil
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={() => setInspectingExam(null)}
+                  className="rounded-xl bg-slate-900 px-4 py-2 text-xs font-bold text-white hover:bg-slate-800 dark:bg-white dark:text-slate-900"
+                >
+                  İncelemeyi Kapat
+                </button>
+              </div>
             </div>
           </div>
         </div>

@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { getDb } from '@/lib/db/database';
+import { getDb, commitDb } from '@/lib/db/database';
 import { getSession } from '@/lib/auth';
+import { markTeacherEntry } from '@/lib/teacherEntry';
 import { examExists } from '@/lib/pdfDocs';
 import { getPdfExamSessionState } from '@/lib/pdfExamSession';
 import { scoreAndStorePdfExam } from '@/lib/pdfExamSubmit';
@@ -59,6 +60,10 @@ export async function POST(request: NextRequest, { params }: { params: Promise<{
       startedAtIso: state.startedAt,
     });
     if (!out.ok) return NextResponse.json({ error: out.error }, { status: out.status });
+
+    // Bu sonuç öğretmen tarafından girildi: öğrenci denemeyi kendisi gönderirse onun cevapları bunun yerine geçer
+    markTeacherEntry(db, examId, studentId, session.userId);
+    await commitDb();
 
     return NextResponse.json({
       success: true,
