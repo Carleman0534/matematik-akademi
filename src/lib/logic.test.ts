@@ -831,6 +831,25 @@ test('tekrar denemesi: şık listesi seçeneklerden, yoksa doğru şıktan türe
   assert.deepEqual(letterOptions('E', null), ['A', 'B', 'C', 'D', 'E']);
 });
 
+// ============ Canlı Takip: işaretlenen şıklar ============
+import { parseAnswerJson, summarizeAnswers, cellState } from './liveAnswers.ts';
+
+test('canlı cevaplar: taslak güvenle okunur, geçersiz kayıtlar atılır', () => {
+  assert.deepEqual(parseAnswerJson('{"1":"a","2":" C ","3":"Z","x":"A","0":"B","501":"A"}'), { 1: 'A', 2: 'C' });
+  assert.deepEqual(parseAnswerJson('bozuk'), {});
+  assert.deepEqual(parseAnswerJson('[1,2]'), {});
+  assert.deepEqual(parseAnswerJson(null), {});
+});
+test('canlı cevaplar: anahtarla özet ve hücre durumu; anahtar yoksa doğru/yanlış sayılmaz', () => {
+  const key = { 1: 'A', 2: 'B', 3: 'C', 4: 'D' };
+  const answers = { 1: 'A', 2: 'C', 4: 'D' };
+  assert.deepEqual(summarizeAnswers(answers, key, 4), { total: 4, answered: 3, correct: 2, wrong: 1, blank: 1, hasKey: true });
+  assert.deepEqual([1, 2, 3, 4].map(n => cellState(n, answers, key)), ['correct', 'wrong', 'blank', 'correct']);
+  const noKey = summarizeAnswers(answers, {}, 4);
+  assert.deepEqual([noKey.answered, noKey.correct, noKey.wrong, noKey.hasKey], [3, 0, 0, false]);
+  assert.equal(cellState(1, answers, {}), 'marked');
+});
+
 // ============ Yapay zekâ çözüm taslağı yanıtı ============
 import { parseSolutionDrafts } from './ai/solutionDraftParse.ts';
 

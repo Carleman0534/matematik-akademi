@@ -19,8 +19,55 @@ import {
   Check
 } from 'lucide-react';
 import { SubTabBar } from '@/components/SubTabBar';
+import { cellState, summarizeAnswers, type AnswerMap } from '@/lib/liveAnswers';
+
+const fmtTime = (iso: string | null | undefined) =>
+  iso ? new Date(iso).toLocaleTimeString('tr-TR', { hour: '2-digit', minute: '2-digit', second: '2-digit' }) : '—';
+
+// SQLite datetime('now') 'YYYY-MM-DD HH:MM:SS' biçiminde UTC verir; saat dilimi eki yoksa UTC kabul edilir (yoksa yerel saat sanılıp 3 saat kayar)
+const parseDbTime = (s: string) => new Date(/[zZ]|[+-]\d\d:?\d\d$/.test(s) ? s : s.replace(' ', 'T') + 'Z');
+
+const CELL_STYLE: Record<string, string> = {
+  correct: 'bg-emerald-100 text-emerald-800 border-emerald-300 dark:bg-emerald-950/50 dark:text-emerald-300 dark:border-emerald-800',
+  wrong: 'bg-rose-100 text-rose-800 border-rose-300 dark:bg-rose-950/50 dark:text-rose-300 dark:border-rose-800',
+  marked: 'bg-indigo-50 text-indigo-800 border-indigo-200 dark:bg-indigo-950/40 dark:text-indigo-300 dark:border-indigo-800',
+  blank: 'bg-slate-50 text-slate-300 border-slate-200 dark:bg-slate-800/40 dark:text-slate-600 dark:border-slate-700',
+};
 
 export default function CanliSinavlarPage() {
+  // "Cevapları gör": öğrencinin işaretlediği şıklar (taslak ya da teslim)
+  const [viewSession, setViewSession] = useState<any | null>(null);
+  const [viewData, setViewData] = useState<any | null>(null);
+  const [viewError, setViewError] = useState('');
+  const [viewTab, setViewTab] = useState<'draft' | 'final'>('draft');
+
+  const loadAnswers = async (sessionId: string, initial = false) => {
+    try {
+      const res = await fetch(`/api/exam-sessions/${encodeURIComponent(sessionId)}/answers`, { cache: 'no-store' });
+      const d = await res.json().catch(() => ({}));
+      if (!res.ok || !d?.success) { setViewError(d?.error || `Cevaplar alınamadı (${res.status}).`); return; }
+      setViewError('');
+      setViewData(d);
+      if (initial) setViewTab(d.submittedAt && d.final ? 'final' : 'draft');
+    } catch {
+      setViewError('Ağ hatası oluştu.');
+    }
+  };
+
+  const openAnswers = (st: any) => {
+    setViewSession(st);
+    setViewData(null);
+    setViewError('');
+    void loadAnswers(st.id, true);
+  };
+
+  // Pencere açıkken 15 saniyede bir yenile (taslak en çok 3 dakikada bir sunucuya gelir)
+  useEffect(() => {
+    if (!viewSession) return;
+    const timer = setInterval(() => { void loadAnswers(viewSession.id); }, 15000);
+    return () => clearInterval(timer);
+  }, [viewSession]);
+
   const [sessions, setSessions] = useState<any[]>([]);
   const [loading, setLoading] = useState(true);
   const [search, setSearch] = useState('');
@@ -49,8 +96,8 @@ export default function CanliSinavlarPage() {
           progress_percent: done ? 100 : total ? Math.round((answered / total) * 100) : 0,
           answered_count: answered,
           total_questions: total,
-          device_info: r.last_seen_at ? `Son görülme: ${new Date(r.last_seen_at).toLocaleTimeString('tr-TR', { hour: '2-digit', minute: '2-digit' })}` : '—',
-          completed_time: done ? new Date(r.submitted_at).toLocaleTimeString('tr-TR', { hour: '2-digit', minute: '2-digit' }) : null,
+          device_info: r.last_seen_at ? `Son görülme: ${parseDbTime(r.last_seen_at).toLocaleTimeString('tr-TR', { hour: '2-digit', minute: '2-digit' })}` : '—',
+          completed_time: done ? parseDbTime(r.submitted_at).toLocaleTimeString('tr-TR', { hour: '2-digit', minute: '2-digit' }) : null,
           status: done ? 'completed' : 'ongoing',
         };
       }));
@@ -273,6 +320,13 @@ export default function CanliSinavlarPage() {
                   </td>
                   <td className="py-3 px-4 text-right">
                     <div className="flex items-center justify-end gap-1.5">
+                      <button
+                        onClick={() => openAnswers(st)}
+                        className="px-2.5 py-1 bg-emerald-50 hover:bg-emerald-100 dark:bg-emerald-950 text-emerald-700 dark:text-emerald-300 rounded-lg font-bold text-[11px] transition"
+                        title="Öğrencinin işaretlediği şıkları gör"
+                      >
+                        Cevapları Gör
+                      </button>
                       {st.status === 'completed' && (
                         <button
                           onClick={() => handleReopenExam(st)}
@@ -301,6 +355,89 @@ export default function CanliSinavlarPage() {
       <div className="text-center text-xs text-slate-400 font-medium py-3">
         Döngüsel otomatik yenileme aktif (15 sn) · Son güncelleme: {lastUpdated} · Matematik Akademi Canlı Gözetmen
       </div>
+
+      {/* Cevapları Gör Modalı */}
+      {viewSession && (() => {
+        const d = viewData;
+        const key: AnswerMap = d?.key || {};
+        const showing = viewTab === 'final' ? d?.final : d?.draft;
+        const answers: AnswerMap = (showing?.answers as AnswerMap) || {};
+        const total = Number(d?.questionCount) || Math.max(0, ...Object.keys(answers).map(Number));
+        const sum = summarizeAnswers(answers, key, total);
+        return (
+          <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-sm flex items-center justify-center p-4" onClick={() => setViewSession(null)}>
+            <div className="bg-white dark:bg-slate-900 rounded-3xl max-w-2xl w-full p-6 shadow-2xl relative border border-slate-200 dark:border-slate-800 max-h-[90vh] overflow-y-auto" onClick={(e) => e.stopPropagation()}>
+              <div className="flex items-start justify-between gap-3 mb-3">
+                <div className="min-w-0">
+                  <h3 className="text-base font-bold text-slate-900 dark:text-white">{viewSession.student_name} · işaretlediği şıklar</h3>
+                  <p className="text-xs text-slate-500 truncate">{d?.examTitle || viewSession.class_name}</p>
+                </div>
+                <button onClick={() => setViewSession(null)} className="p-1.5 rounded-xl hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-400" aria-label="Kapat">✕</button>
+              </div>
+
+              {viewError && <div className="mb-3 p-3 rounded-xl text-xs font-semibold bg-rose-50 text-rose-700 dark:bg-rose-950/40 dark:text-rose-300">{viewError}</div>}
+              {!d && !viewError && <div className="py-10 text-center text-xs text-slate-400">Yükleniyor…</div>}
+
+              {d && (
+                <div className="space-y-3">
+                  {d.draft && d.final && (
+                    <div className="flex gap-1.5">
+                      {([['draft', 'Sınav sırasındaki taslak'], ['final', d.final.teacherEntered ? 'Teslim (öğretmen girişi)' : 'Teslim edilen']] as const).map(([k, label]) => (
+                        <button key={k} onClick={() => setViewTab(k)} className={`px-3 py-1.5 rounded-xl text-[11px] font-bold ${viewTab === k ? 'bg-indigo-600 text-white' : 'bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300'}`}>{label}</button>
+                      ))}
+                    </div>
+                  )}
+
+                  <div className="text-[11px] text-slate-500 dark:text-slate-400">
+                    {viewTab === 'draft' ? (
+                      <>Taslak, öğrencinin sayfasından en çok 3 dakikada bir sunucuya kaydedilir. Son kaydedilme: <strong>{fmtTime(d.lastSavedAt)}</strong>.
+                        {d.submittedAt && ' Bu taslak, deneme teslim edilmeden önceki son kayıttır.'}</>
+                    ) : d.final?.source === 'pending' ? (
+                      <>Cevap anahtarı olmadığı için henüz puanlanmamış teslim. Teslim: <strong>{fmtTime(d.submittedAt)}</strong>.</>
+                    ) : (
+                      <>Teslim: <strong>{fmtTime(d.submittedAt)}</strong>.{d.final?.teacherEntered && ' Bu cevapları öğretmen öğrenci adına girdi; öğrenci kendisi gönderirse onun yerine geçer.'}</>
+                    )}
+                  </div>
+
+                  {!showing ? (
+                    <div className="py-8 text-center text-xs text-slate-400">
+                      {viewTab === 'draft' ? 'Sunucuda henüz kayıtlı taslak yok. Öğrenci cevap işaretlediğinde ilk kayıt en geç 3 dakika içinde gelir.' : 'Teslim edilmiş cevap yok.'}
+                    </div>
+                  ) : (
+                    <>
+                      <div className="flex flex-wrap gap-2 text-[11px] font-bold">
+                        <span className="px-2.5 py-1 rounded-lg bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-200">İşaretlenen {sum.answered}/{sum.total}</span>
+                        {sum.hasKey ? (
+                          <>
+                            <span className="px-2.5 py-1 rounded-lg bg-emerald-100 text-emerald-800">{sum.correct} doğru</span>
+                            <span className="px-2.5 py-1 rounded-lg bg-rose-100 text-rose-800">{sum.wrong} yanlış</span>
+                            <span className="px-2.5 py-1 rounded-lg bg-slate-100 text-slate-600">{sum.blank} boş</span>
+                          </>
+                        ) : (
+                          <span className="px-2.5 py-1 rounded-lg bg-amber-100 text-amber-800">Cevap anahtarı yok; doğru/yanlış gösterilemiyor</span>
+                        )}
+                      </div>
+                      <div className="grid grid-cols-5 sm:grid-cols-8 gap-1.5">
+                        {Array.from({ length: total }, (_, i) => i + 1).map((no) => {
+                          const s = cellState(no, answers, key);
+                          return (
+                            <div key={no} className={`rounded-lg border text-center py-1.5 ${CELL_STYLE[s]}`} title={s === 'wrong' ? `Doğru cevap: ${key[no]}` : undefined}>
+                              <div className="text-[9px] opacity-70">{no}</div>
+                              <div className="text-sm font-black">{answers[no] || '·'}</div>
+                              {s === 'wrong' && <div className="text-[9px] font-bold opacity-80">doğru {key[no]}</div>}
+                            </div>
+                          );
+                        })}
+                      </div>
+                    </>
+                  )}
+                  <p className="text-[10px] text-slate-400">Bu pencere 15 saniyede bir yenilenir. Yalnızca öğretmene görünür; öğrenciye cevap anahtarı gösterilmez.</p>
+                </div>
+              )}
+            </div>
+          </div>
+        );
+      })()}
 
       {/* Ek Süre Verme Modalı */}
       {selectedSessionForExtraTime && (
