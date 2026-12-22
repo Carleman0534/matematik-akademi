@@ -4,6 +4,7 @@ import React, { useEffect, useRef, useState, use } from 'react';
 import Link from 'next/link';
 import { useSearchParams } from 'next/navigation';
 import { getClientPdfDocs } from '@/lib/clientPdfStorage';
+import { confirmDialog } from '@/lib/confirmDialog';
 import { resolveAnswerSheet } from '@/lib/pdfExtraction/answerSheet';
 import {
   Clock,
@@ -351,7 +352,7 @@ export default function OgrenciSinavOdasiPage({
 
   // Öğretmenin girdiği sonucu kaldırıp denemeyi öğrencinin kendisi çözmesi için yeniden başlatır
   const restartMine = async () => {
-    if (!window.confirm('Öğretmenin senin adına girdiği sonuç silinecek ve denemeyi baştan çözeceksin. Devam edilsin mi?')) return;
+    if (!(await confirmDialog('Öğretmenin senin adına girdiği sonuç silinecek ve denemeyi baştan çözeceksin.', { title: 'Denemeyi kendin çözmek istiyor musun?', confirmLabel: 'Evet, baştan çöz' }))) return;
     setRestarting(true);
     setSubmitError('');
     try {

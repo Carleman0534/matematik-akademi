@@ -5,6 +5,7 @@
 import React, { use, useCallback, useEffect, useMemo, useState } from 'react';
 import Link from 'next/link';
 import { ArrowLeft, AlertTriangle, CheckCircle2, Trash2, Eye } from 'lucide-react';
+import { confirmDialog } from '@/lib/confirmDialog';
 import { chooseCandidates, hasContent, rankCandidates, type RetakeCandidate } from '@/lib/retake/retakeCore';
 
 interface RetakeSummary {
@@ -113,7 +114,7 @@ export default function TekrarDenemesiPage({ params }: { params: Promise<{ id: s
   };
 
   const remove = async (r: RetakeSummary) => {
-    if (!window.confirm(`"${r.title}" tekrar denemesi silinsin mi? Öğrencinin bu denemedeki cevapları da silinir.`)) return;
+    if (!(await confirmDialog(`"${r.title}" tekrar denemesi silinecek. Öğrencinin bu denemedeki cevapları da silinir.`, { title: 'Tekrar denemesi silinsin mi?', confirmLabel: 'Evet, sil', danger: true }))) return;
     const res = await fetch(`/api/retake-exams/${encodeURIComponent(r.id)}`, { method: 'DELETE' });
     const d = await res.json().catch(() => ({}));
     if (!res.ok || !d?.success) { setError(d?.error || `Silinemedi (${res.status}).`); return; }

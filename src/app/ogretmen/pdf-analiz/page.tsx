@@ -3,6 +3,7 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { FileText, Sparkles, AlertTriangle, RefreshCw, Layers, Check, X, Save, ImageOff, CheckCheck } from 'lucide-react';
 import { SubTabBar } from '@/components/SubTabBar';
+import { confirmDialog } from '@/lib/confirmDialog';
 import { INITIAL_LGS_TOPICS } from '@/lib/ai/lgsCurriculum';
 import { mergeClientAndServerDocs } from '@/lib/clientPdfStorage';
 import { extractQuestionsFromPdf, type ExtractMethod, type ExtractProgress } from '@/lib/pdfExtraction/clientExtractor';
@@ -129,7 +130,7 @@ export default function PdfAnalizPage() {
 
   const runExtraction = async () => {
     if (!doc) return;
-    if (pdfQuestions.length > 0 && !window.confirm(`Bu PDF'ten daha önce ${pdfQuestions.length} soru çıkarıldı (onaylananlar dahil). Yeniden çıkarmak bunları silip baştan oluşturacak. Devam edilsin mi?`)) return;
+    if (pdfQuestions.length > 0 && !(await confirmDialog(`Bu PDF'ten daha önce ${pdfQuestions.length} soru çıkarıldı (onaylananlar dahil). Yeniden çıkarmak bunları silip baştan oluşturacak.`, { title: 'Sorular yeniden çıkarılsın mı?', confirmLabel: 'Evet, yeniden çıkar', danger: true }))) return;
     setError('');
     setRunning(true);
     setProgress({ message: 'Başlatılıyor…', page: 0, totalPages: 0, found: 0 });

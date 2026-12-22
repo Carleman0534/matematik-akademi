@@ -6,6 +6,7 @@ import {
   Flame, Target, CheckCircle2, Award, Zap, Clock, 
   ArrowRight, Sparkles, BookOpen, Repeat, ArrowRightCircle
 } from 'lucide-react';
+import { confirmDialog } from '@/lib/confirmDialog';
 
 interface GoalItem {
   id: string;
@@ -80,7 +81,7 @@ export default function GunlukHedefPage() {
 
   const handleRollover = async () => {
     if (!goalData || actionLoading) return;
-    if (!confirm('Tamamlayamadığınız kalan görevler yarının planına aktarılacaktır. Onaylıyor musunuz?')) return;
+    if (!(await confirmDialog('Tamamlayamadığınız kalan görevler yarının planına aktarılacaktır.', { title: 'Kalan görevler yarına aktarılsın mı?', confirmLabel: 'Evet, aktar' }))) return;
     setActionLoading(true);
     try {
       const res = await fetch('/api/learning/daily-goals', {

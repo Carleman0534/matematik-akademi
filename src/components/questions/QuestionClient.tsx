@@ -2,6 +2,7 @@
 import { useActionState, useEffect, useRef, useState, useTransition } from 'react';
 import { addAttempt, setArchived, updateQuestion, type ActionResult } from '@/app/soru/actions';
 import { DIFFICULTY_LABEL, ERROR_TYPES } from '@/lib/labels';
+import { confirmDialog } from '@/lib/confirmDialog';
 import { TopicSelect, type TopicOption } from './TopicSelect';
 
 // Tekrar çözümü kaydet: Doğru / Yanlış / Boş (her biri çözüm geçmişine yeni kayıt)
@@ -73,8 +74,8 @@ export function QuestionEditForm({ q, options, sources, isTeacher }: { q: Editab
 export function ArchiveButton({ id, archived }: { id: string; archived: boolean }) {
   const [pending, start] = useTransition();
   const [msg, setMsg] = useState('');
-  const go = () => {
-    if (!archived && !window.confirm('Soru arşive taşınsın mı? Soru bankasında görünmez; çözüm geçmişi silinmez ve istediğiniz zaman geri alabilirsiniz.')) return;
+  const go = async () => {
+    if (!archived && !(await confirmDialog('Soru bankasında görünmez; çözüm geçmişi silinmez ve istediğiniz zaman geri alabilirsiniz.', { title: 'Soru arşive taşınsın mı?', confirmLabel: 'Evet, arşivle' }))) return;
     start(async () => { const r = await setArchived(id, !archived); setMsg(r.error || r.ok || ''); });
   };
   return <span className="flex items-center gap-2"><button type="button" onClick={go} disabled={pending} className="btn-secondary">{archived ? '↩ Arşivden çıkar' : '🗄 Arşive taşı'}</button>{msg && <span className="text-xs text-slate-500">{msg}</span>}</span>;

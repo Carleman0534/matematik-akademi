@@ -6,6 +6,7 @@ import {
   ChevronDown, Layers, Award, Sparkles, Filter 
 } from 'lucide-react';
 import { SubTabBar } from '@/components/SubTabBar';
+import { confirmDialog } from '@/lib/confirmDialog';
 
 interface TopicNode {
   id: string;
@@ -98,7 +99,7 @@ export default function LgsMufredatPage() {
   };
 
   const handleDelete = async (id: string) => {
-    if (!confirm('Bu konuyu ve alt kazanımlarını silmek istediğinizden emin misiniz?')) return;
+    if (!(await confirmDialog('Bu konu ve alt kazanımları silinecek.', { title: 'Konu silinsin mi?', confirmLabel: 'Evet, sil', danger: true }))) return;
     try {
       await fetch(`/api/lgs/curriculum?id=${id}`, { method: 'DELETE' });
       fetchCurriculum();

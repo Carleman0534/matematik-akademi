@@ -4,6 +4,7 @@ import { useRouter } from 'next/navigation';
 import { deletePage, movePage } from '@/app/ogretmen/denemeler/actions';
 import { uploadExamFiles } from './uploadPages';
 import { checkExamFile, MAX_PAGES } from '@/lib/pdfPages';
+import { confirmDialog } from '@/lib/confirmDialog';
 
 export function PagesManager({ examId, pages, editable }: { examId: string; pages: { id: string; url: string | null }[]; editable: boolean }) {
   const router = useRouter();
@@ -41,7 +42,7 @@ export function PagesManager({ examId, pages, editable }: { examId: string; page
               {editable && <>
                 <button type="button" disabled={pending || i === 0} onClick={() => act(() => movePage(examId, p.id, -1))} className="ml-auto px-1 disabled:opacity-30" aria-label="Sola taşı">◀</button>
                 <button type="button" disabled={pending || i === pages.length - 1} onClick={() => act(() => movePage(examId, p.id, 1))} className="px-1 disabled:opacity-30" aria-label="Sağa taşı">▶</button>
-                <button type="button" disabled={pending} onClick={() => { if (window.confirm(`${i + 1}. sayfa silinsin mi?`)) act(() => deletePage(examId, p.id)); }} className="px-1 text-red-600" aria-label="Sil">✕</button>
+                <button type="button" disabled={pending} onClick={async () => { if (await confirmDialog(`${i + 1}. sayfa denemeden silinecek.`, { title: 'Sayfa silinsin mi?', confirmLabel: 'Evet, sil', danger: true })) act(() => deletePage(examId, p.id)); }} className="px-1 text-red-600" aria-label="Sil">✕</button>
               </>}
             </div>
           </div>

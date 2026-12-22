@@ -2,6 +2,7 @@
 
 import React, { useEffect, useState, useCallback } from 'react';
 import Link from 'next/link';
+import { confirmDialog } from '@/lib/confirmDialog';
 import {
   FileText,
   UploadCloud,
@@ -156,7 +157,7 @@ export default function PdfArsiviPage() {
     const title = editTitle.trim();
     if (!title) { setEditError('Başlık boş olamaz.'); return; }
     const trimming = Boolean(editPageCount && (editFrom !== 1 || editTo !== editPageCount));
-    if (trimming && !window.confirm(`Yalnızca ${editFrom}–${editTo}. sayfalar kalacak, diğer sayfalar dosyadan kalıcı olarak silinecek. Devam edilsin mi?`)) return;
+    if (trimming && !(await confirmDialog(`Yalnızca ${editFrom}–${editTo}. sayfalar kalacak, diğer sayfalar dosyadan kalıcı olarak silinecek.`, { title: 'Sayfalar kesilsin mi?', confirmLabel: 'Evet, kes', danger: true }))) return;
     setEditSaving(true);
     setEditError('');
     try {

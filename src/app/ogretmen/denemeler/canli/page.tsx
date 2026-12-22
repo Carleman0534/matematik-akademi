@@ -2,6 +2,7 @@
 
 import React, { useEffect, useState } from 'react';
 import Link from 'next/link';
+import { confirmDialog } from '@/lib/confirmDialog';
 import {
   Clock,
   Users,
@@ -136,7 +137,7 @@ export default function CanliSinavlarPage() {
   };
 
   const handleReopenExam = async (session: any) => {
-    if (!confirm(`${session.student_name} adlı öğrencinin sınavı yeniden açılsın mı? (+30 dakika süre eklenecektir)`)) return;
+    if (!(await confirmDialog(`${session.student_name} adlı öğrencinin sınavı yeniden açılacak ve +30 dakika süre eklenecek.`, { title: 'Sınav yeniden açılsın mı?', confirmLabel: 'Evet, yeniden aç' }))) return;
     try {
       const res = await fetch(`/api/exam-sessions/${session.id}/extend-time`, {
         method: 'POST',

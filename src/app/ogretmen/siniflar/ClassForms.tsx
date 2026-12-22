@@ -1,6 +1,7 @@
 'use client';
 import { useActionState, useState, useTransition } from 'react';
 import { createClass, setClassOpen, regenerateCode, renameClass, deleteClass, type ClassState } from './actions';
+import { confirmDialog } from '@/lib/confirmDialog';
 
 const Msg = ({ s }: { s: ClassState }) => s.error ? <p role="alert" className="text-sm text-red-600 dark:text-red-400">{s.error}</p> : s.ok ? <p role="status" className="text-sm text-emerald-600 dark:text-emerald-400">✓ {s.ok}</p> : null;
 
@@ -21,7 +22,7 @@ export function ClassCard({ c, students, origin }: { c: { id: string; name: stri
   const [copied, setCopied] = useState('');
   const link = `${origin}/kayit?kod=${c.join_code}`;
   const copy = async (text: string, what: string) => { try { await navigator.clipboard.writeText(text); setCopied(what); setTimeout(() => setCopied(''), 1500); } catch { setCopied(''); } };
-  const run = (f: () => Promise<ClassState>, confirmText?: string) => { if (confirmText && !window.confirm(confirmText)) return; start(async () => setMsg(await f())); };
+  const run = async (f: () => Promise<ClassState>, confirmText?: string) => { if (confirmText && !(await confirmDialog(confirmText))) return; start(async () => setMsg(await f())); };
   const rename = () => { const n = window.prompt('Yeni ad', c.name); if (n && n.trim() && n !== c.name) run(() => renameClass(c.id, n)); };
   return (
     <div className={'card space-y-3 ' + (c.is_open ? '' : 'opacity-75')}>

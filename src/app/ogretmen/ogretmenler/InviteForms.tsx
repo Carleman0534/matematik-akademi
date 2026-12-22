@@ -1,6 +1,7 @@
 'use client';
 import { useActionState, useState, useTransition } from 'react';
 import { createInvite, deleteInvite, type InviteState } from './actions';
+import { confirmDialog } from '@/lib/confirmDialog';
 
 export function CreateInviteForm({ origin }: { origin: string }) {
   const [state, action, pending] = useActionState<InviteState, FormData>(createInvite, {});
@@ -30,7 +31,7 @@ export function DeleteInviteButton({ code }: { code: string }) {
   return (
     <>
       <button type="button" disabled={pending} className="text-xs font-semibold text-red-600 hover:underline"
-        onClick={() => { if (window.confirm('Davet iptal edilsin mi?')) start(async () => { const r = await deleteInvite(code); setErr(r.error || ''); }); }}>İptal et</button>
+        onClick={async () => { if (await confirmDialog('Bu davet kodu artık kullanılamaz.', { title: 'Davet iptal edilsin mi?', confirmLabel: 'Evet, iptal et', danger: true })) start(async () => { const r = await deleteInvite(code); setErr(r.error || ''); }); }}>İptal et</button>
       {err && <span className="text-xs text-red-600">{err}</span>}
     </>
   );

@@ -1,6 +1,7 @@
 'use client';
 import { useActionState, useTransition, useState } from 'react';
 import { createStudent, updateStudent, resetStudentPassword, setStudentActive, type FormState } from './actions';
+import { confirmDialog } from '@/lib/confirmDialog';
 
 const Msg = ({ s }: { s: FormState }) => s.error ? <p role="alert" className="text-sm text-red-600 dark:text-red-400">{s.error}</p> : s.ok ? <p role="status" className="text-sm text-emerald-600 dark:text-emerald-400">✓ {s.ok}</p> : null;
 const GradeSelect = ({ value }: { value?: number | null }) => (
@@ -66,8 +67,8 @@ export function PasswordForm({ id }: { id: string }) {
 export function ActiveToggle({ id, active }: { id: string; active: boolean }) {
   const [pending, start] = useTransition();
   const [msg, setMsg] = useState<FormState>({});
-  const go = () => {
-    if (active && !window.confirm('Öğrenci pasifleştirilsin mi? Giriş yapamaz; soruları ve geçmişi silinmez, sonra yeniden aktif edebilirsiniz.')) return;
+  const go = async () => {
+    if (active && !(await confirmDialog('Öğrenci giriş yapamaz; soruları ve geçmişi silinmez, sonra yeniden aktif edebilirsiniz.', { title: 'Öğrenci pasifleştirilsin mi?', confirmLabel: 'Evet, pasifleştir' }))) return;
     start(async () => setMsg(await setStudentActive(id, !active)));
   };
   return (

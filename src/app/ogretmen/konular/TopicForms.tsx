@@ -1,6 +1,7 @@
 'use client';
 import { useActionState, useTransition } from 'react';
 import { addTopic, deleteTopic, type TopicState } from './actions';
+import { confirmDialog } from '@/lib/confirmDialog';
 
 export function AddTopicForm({ options }: { options: { id: string; label: string; depth: number; grade: number | null }[] }) {
   const [state, action, pending] = useActionState<TopicState, FormData>(addTopic, {});
@@ -22,8 +23,8 @@ export function AddTopicForm({ options }: { options: { id: string; label: string
 
 export function DeleteTopicButton({ id, name, hasChildren }: { id: string; name: string; hasChildren: boolean }) {
   const [pending, start] = useTransition();
-  const go = () => {
-    if (!window.confirm(`"${name}" silinsin mi?${hasChildren ? ' Alt konuları da silinir.' : ''} Bu konudaki sorular silinmez, konusuz kalır.`)) return;
+  const go = async () => {
+    if (!(await confirmDialog(`"${name}" silinecek.${hasChildren ? ' Alt konuları da silinir.' : ''} Bu konudaki sorular silinmez, konusuz kalır.`, { title: 'Konu silinsin mi?', confirmLabel: 'Evet, sil', danger: true }))) return;
     start(async () => { const r = await deleteTopic(id); if (r.error) window.alert(r.error); });
   };
   return <button type="button" onClick={go} disabled={pending} aria-label={name + ' konusunu sil'} className="rounded px-1.5 text-xs text-slate-400 hover:bg-red-50 hover:text-red-600 dark:hover:bg-red-950">Sil</button>;

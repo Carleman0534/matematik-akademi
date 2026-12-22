@@ -1,5 +1,6 @@
 'use client';
 // Öğretmen panelinde "bu sonucu sil" akışı: önce özet gösterilip onay alınır, sonra silinir.
+import { confirmDialog } from './confirmDialog';
 
 export type DeleteResultOutcome = { status: 'deleted' } | { status: 'cancelled' } | { status: 'error'; error: string };
 
@@ -24,8 +25,9 @@ export async function confirmAndDeleteStudentResult(examId: string, studentId: s
       'DİKKAT: Bu sonucu öğrencinin kendisi çözdüyse onun cevapları da kalıcı olarak silinir.',
     ];
     if (p.retakeCount > 0) lines.push(`Not: Bu denemeden hazırlanmış ${p.retakeCount} tekrar denemesi silinmez; gerekirse öğrencinin tekrar denemeleri sayfasından silin.`);
-    lines.push('', 'Bu işlem geri alınamaz. Devam edilsin mi?');
-    if (!window.confirm(lines.join('\n'))) return { status: 'cancelled' };
+    lines.push('', 'Bu işlem geri alınamaz.');
+    const approved = await confirmDialog(lines.join('\n'), { title: 'Sonuç silinsin mi?', confirmLabel: 'Evet, sil', danger: true });
+    if (!approved) return { status: 'cancelled' };
 
     const res = await fetch(base, { method: 'DELETE' });
     const d = await res.json().catch(() => ({}));

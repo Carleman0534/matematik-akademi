@@ -5,6 +5,7 @@ import {
   Users, UserPlus, Shield, Eye, Bell, Send, CheckCircle2, 
   X, Phone, Mail, Clock, Edit2, Trash2, ShieldCheck, Filter 
 } from 'lucide-react';
+import { confirmDialog } from '@/lib/confirmDialog';
 
 export default function VelilerPage() {
   const [guardians, setGuardians] = useState<any[]>([]);
@@ -96,7 +97,7 @@ export default function VelilerPage() {
   };
 
   const handleResetPassword = async (g: any) => {
-    if (!confirm(`${g.guardian_name} için yeni şifre oluşturulsun mu? Eski şifre geçersiz olur.`)) return;
+    if (!(await confirmDialog(`${g.guardian_name} için yeni şifre oluşturulacak. Eski şifre geçersiz olur.`, { title: 'Yeni şifre oluşturulsun mu?', confirmLabel: 'Evet, oluştur' }))) return;
     try {
       const res = await fetch('/api/guardians', {
         method: 'PUT',

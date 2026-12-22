@@ -3,13 +3,14 @@ import { useState, useTransition } from 'react';
 import { useRouter } from 'next/navigation';
 import { setStatus, startLive, deleteExam } from '@/app/ogretmen/denemeler/actions';
 import type { Phase } from '@/lib/exams';
+import { confirmDialog } from '@/lib/confirmDialog';
 
 export function ExamControls({ id, phase, mode, sessions }: { id: string; phase: Phase; mode: 'live' | 'assignment'; sessions: number }) {
   const router = useRouter();
   const [pending, start] = useTransition();
   const [msg, setMsg] = useState<{ error?: string; ok?: string }>({});
-  const run = (f: () => Promise<{ error?: string; ok?: string }>, confirmText?: string, after?: string) => {
-    if (confirmText && !window.confirm(confirmText)) return;
+  const run = async (f: () => Promise<{ error?: string; ok?: string }>, confirmText?: string, after?: string) => {
+    if (confirmText && !(await confirmDialog(confirmText))) return;
     start(async () => {
       const r = await f();
       setMsg(r);

@@ -5,6 +5,7 @@
 import React, { use, useCallback, useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
 import { ArrowLeft, AlertTriangle, CheckCircle2, XCircle, MinusCircle } from 'lucide-react';
+import { confirmDialog } from '@/lib/confirmDialog';
 
 interface Item {
   position: number; imageUrl: string | null; questionText: string | null; options: Record<string, string> | null;
@@ -76,9 +77,9 @@ export default function TekrarDenemesiCozPage({ params }: { params: Promise<{ id
     if (!retake) return;
     const blanks = items.filter(i => !answers[String(i.position)]).length;
     const msg = blanks > 0
-      ? `${blanks} soruyu boş bıraktın. Yine de bitirmek istiyor musun? Bitirdikten sonra cevapları değiştiremezsin.`
-      : 'Denemeyi bitirmek istiyor musun? Bitirdikten sonra cevapları değiştiremezsin.';
-    if (!window.confirm(msg)) return;
+      ? `${blanks} soruyu boş bıraktın. Bitirdikten sonra cevapları değiştiremezsin.`
+      : 'Bitirdikten sonra cevapları değiştiremezsin.';
+    if (!(await confirmDialog(msg, { title: 'Denemeyi bitirmek istiyor musun?', confirmLabel: 'Evet, bitir' }))) return;
     setSubmitting(true);
     setError('');
     try {
